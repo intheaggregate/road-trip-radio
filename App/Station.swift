@@ -383,6 +383,11 @@ final class Station: ObservableObject {
             }
             scheduled = selectedDriveProgram?.webSchedule.map(restoreSchedule)
             missingScheduled.removeAll()
+            if scheduled != nil {
+                // Web schedules check the exact recording. Legacy cues may have accepted another version.
+                resolved = resolved.filter { !$0.key.hasPrefix("program|") }
+                lookupAfter = lookupAfter.filter { !$0.key.hasPrefix("program|") }
+            }
             var scheduledOpener: Pick?
             if state.device?.id != choice.id || !state.playing {
                 let resume = state.device?.id == choice.id && state.track != nil
