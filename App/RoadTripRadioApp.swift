@@ -171,6 +171,24 @@ private struct DriveProgramPreview: View {
             } footer: {
                 Text("The DJ follows your location and queues each cue at a song break. Personal pins take priority.")
             }
+            if let schedule = current.webSchedule {
+                Section {
+                    Text("\(schedule.tracks.count) songs · \(Int(schedule.distanceKm.rounded())) km · about \(Int(schedule.durationMin.rounded())) minutes")
+                    Text("Follow the imported road in its planned direction. The DJ joins at your position and lines up pins with song endings.")
+                        .font(.footnote)
+                } header: { Text("Full drive from the web") }
+                Section {
+                    ForEach(schedule.tracks.indices,id:\.self) { i in
+                        let track = schedule.tracks[i]
+                        VStack(alignment:.leading,spacing:2) {
+                            Text("\(i + 1). \(track.title)").font(.headline)
+                            Text(track.artist).font(.subheadline)
+                            Text("\(track.chapter) · \(Int(track.atKm.rounded())) km" + (track.pinned == true ? " · Pinned" : ""))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: { Text("Scheduled tracklist") }
+            }
             ForEach(current.cues,id:\.id) { cue in
                 Section {
                     ForEach(cue.tracks,id:\.key) { track in

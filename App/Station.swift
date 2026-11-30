@@ -1,5 +1,6 @@
 import Combine
 import CoreLocation
+import CryptoKit
 import Foundation
 import MapKit
 import SwiftUI
@@ -76,6 +77,9 @@ final class Station: ObservableObject {
     @Published private(set) var savedRituals: [SavedRitual] =
         UserDefaults.standard.data(forKey:"radio.rituals").flatMap { try? JSONDecoder().decode([SavedRitual].self,from:$0) } ?? []
     private var programDrive = ProgramDrive()
+    private var scheduled: ScheduledDrive?
+    private var missingScheduled = Set<String>()
+    private let webResumeKey = "radio.webSchedule.progress"
     private var localStories: [Story] = []
     @Published private var routeStories: [Story] = []
     @Published private(set) var lookingAlongRoute = false
@@ -113,6 +117,16 @@ final class Station: ObservableObject {
         importedPrograms = stored.values.compactMap { value in
             guard let data = value as? Data else { return nil }
             return try? JSONDecoder().decode(DriveProgram.self,from:data).validated()
+        }
+        if let folder = try? Self.scheduleFolder(),
+           let files = try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) {
+            for file in files where file.pathExtension == "json" {
+                guard let data = try? Data(contentsOf:file),
+                      let program = try? JSONDecoder().decode(DriveProgram.self,from:data).validated(),
+                      program.webSchedule != nil else { continue }
+                importedPrograms.removeAll { $0.name == program.name }
+                importedPrograms.append(program)
+            }
         }
         if let url = Bundle.main.url(forResource:"Landmarks",withExtension:"json"),
            let data = try? Data(contentsOf:url), let pack = try? JSONDecoder().decode(ResearchPack.self,from:data).validated() { seed = pack.stories }
@@ -198,12 +212,45 @@ final class Station: ObservableObject {
         }
         let data = try JSONEncoder().encode(program)
         var stored = UserDefaults.standard.dictionary(forKey:programsKey) ?? [:]
-        stored[program.name] = data
+        let folder = try Self.scheduleFolder()
+        let key = SHA256.hash(data:Data(program.name.utf8)).map { String(format:"%02x",$0) }.joined()
+        let file = folder.appendingPathComponent(key + ".json")
+        if program.webSchedule != nil {
+            try data.write(to:file,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            stored.removeValue(forKey:program.name)
+        } else {
+            if FileManager.default.fileExists(atPath:file.path) { try FileManager.default.removeItem(at:file) }
+            stored[program.name] = data
+        }
         UserDefaults.standard.set(stored,forKey:programsKey)
         importedPrograms.removeAll { $0.name == program.name }
         importedPrograms.append(program)
         selectProgram(program.name)
         researchStatus = "\(program.name) is ready in Drive."
+    }
+    private static func scheduleFolder() throws -> URL {
+        let base = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let url = base.appendingPathComponent("Drive schedules",isDirectory:true)
+        try FileManager.default.createDirectory(at:url,withIntermediateDirectories:true)
+        return url
+    }
+    private func restoreSchedule(_ schedule: WebDriveSchedule) -> ScheduledDrive {
+        let saved = UserDefaults.standard.dictionary(forKey:webResumeKey)
+        let recent = (saved?["date"] as? Date).map { abs($0.timeIntervalSinceNow) < 86400 } ?? false
+        let resume = recent && saved?["schedule"] as? String == schedule.id.uuidString
+        return ScheduledDrive(schedule,used:resume ? Set(saved?["used"] as? [Int] ?? []) : [])
+    }
+    private func saveScheduleProgress() {
+        guard let scheduled else { return }
+        UserDefaults.standard.set(["date":Date(),"schedule":scheduled.schedule.id.uuidString,
+                                  "used":Array(scheduled.used)] as [String:Any],forKey:webResumeKey)
+    }
+    private func record(_ pick: Pick) {
+        mix.record(pick)
+        if pick.momentID?.hasPrefix("scheduled|") == true {
+            scheduled?.record(pick)
+            saveScheduleProgress()
+        }
     }
     func liveMusicStyle(_ drive: DriveContext) -> String? {
         selectedDriveProgram.flatMap { programDrive.musicStyle(in:$0,context:drive) }
@@ -334,11 +381,38 @@ final class Station: ObservableObject {
             case .confirm(let device): startConfirmation = device; return
             case .use(let device): choice = device
             }
+            scheduled = selectedDriveProgram?.webSchedule.map(restoreSchedule)
+            missingScheduled.removeAll()
+            var scheduledOpener: Pick?
             if state.device?.id != choice.id || !state.playing {
                 let resume = state.device?.id == choice.id && state.track != nil
-                if !resume && favorites.isEmpty && prefs.rotations.isEmpty && prefs.likes { reloadLibrary(); await libraryTask?.value }
+                if !resume, let trip = scheduled {
+                    gps.start()
+                    defer { if !driving { gps.stop() } }
+                    for _ in 0..<16 {
+                        if let position = fix ?? gps.manager.location, abs(position.timestamp.timeIntervalSinceNow)<60,
+                           position.horizontalAccuracy >= 0 && position.horizontalAccuracy < 400 {
+                            let startContext = context(position)
+                            if let km = trip.position(startContext) {
+                                for index in trip.candidates(km:km,speed:startContext.speed,remaining:0).prefix(5) {
+                                    let t = trip.schedule.tracks[index]
+                                    if let song = try await spotify.resolve(title:t.title,artist:t.artist,catalogID:t.spotifyId,strict:true) {
+                                        resolved[t.cue.key] = song
+                                        scheduledOpener = Pick(song:song,reason:t.reason ?? t.chapter,momentID:trip.key(index),personal:t.pinned == true)
+                                        break
+                                    }
+                                    missingScheduled.insert(t.cue.key)
+                                }
+                            }
+                            break
+                        }
+                        try await Task.sleep(nanoseconds:400_000_000)
+                        guard marker == generation else { return }
+                    }
+                }
+                if !resume && scheduledOpener == nil && favorites.isEmpty && prefs.rotations.isEmpty && prefs.likes { reloadLibrary(); await libraryTask?.value }
                 guard marker == generation else { return }
-                var songs = favorites.map(\.song)
+                var songs = scheduledOpener.map { [$0.song] } ?? favorites.map(\.song)
                 if !resume && songs.isEmpty && prefs.rotations.isEmpty {
                     let level = energy == .automatic ? Energy.cruise : energy
                     for seed in RoadSong.selections where seed.energy == level {
@@ -347,12 +421,13 @@ final class Station: ObservableObject {
                     }
                 }
                 guard marker == generation else { return }
-                try await spotify.start(device:choice.id,playlist:prefs.rotations.first?.id,songs:songs,resume:resume)
+                try await spotify.start(device:choice.id,playlist:scheduledOpener == nil ? prefs.rotations.first?.id : nil,songs:songs,resume:resume)
             }
             guard marker == generation else { return }
             activeDevice = choice.id; playerName = choice.name; driving = true; starting = false
             startTime = Date(); mix = Mix(); gate = QueueGate(); heldQueueOrigin = nil; current = nil; next = nil; log = []
             programDrive = ProgramDrive()
+            if let scheduledOpener { record(scheduledOpener); log = [AirLog(pick:scheduledOpener)] }
             cancelTripResearch()
             status = "Listening on \(choice.name)"; blockedUntil = .distantPast; lastPoll = .distantPast
             pollAfter = .distantPast; consecutiveErrors = 0
@@ -372,6 +447,8 @@ final class Station: ObservableObject {
         for task in [tickTask,clockTask,contextTask,discoveryTask,lookupTask,libraryTask,liveTask,routeTask] { task?.cancel() }
         tickTask = nil; clockTask = nil; contextTask = nil; discoveryTask = nil; lookupTask = nil
         libraryTask = nil; liveTask = nil; routeTask = nil; cloudSet = nil
+        scheduled = nil
+        UserDefaults.standard.removeObject(forKey:webResumeKey)
         status = "Drive ended"; next = nil; current = nil; activeDevice = ""; heldQueueOrigin = nil; routeDeviations = 0
     }
     private func receive(_ location: CLLocation) {
@@ -419,7 +496,13 @@ final class Station: ObservableObject {
         guard lookupTask == nil, Date() >= blockedUntil else { return }
         let drive = fix.map(context)
         let soundtrack: [CueTrack]
-        if let drive, let program = selectedDriveProgram { soundtrack = programDrive.preload(in:program,context:drive) }
+        var scheduleIDs: [String:String] = [:]
+        var scheduleKeys = Set<String>()
+        if let drive, let trip = scheduled, let km = trip.position(drive) {
+            let tracks = trip.candidates(km:km,speed:drive.speed,remaining:65,lookAhead:true).map { trip.schedule.tracks[$0] }
+            soundtrack = tracks.filter { !missingScheduled.contains($0.cue.key) }.map(\.cue)
+            for track in tracks { scheduleKeys.insert(track.cue.key); scheduleIDs[track.cue.key] = track.spotifyId }
+        } else if let drive, let program = selectedDriveProgram { soundtrack = programDrive.preload(in:program,context:drive) }
         else { soundtrack = [] }
         let pending = soundtrack.filter { resolved[$0.key] == nil && (lookupAfter[$0.key] ?? .distantPast) <= Date() }
         let nearby = allStories.filter { $0.point.distance(to:p) < 30000 && resolved[$0.id] == nil && (lookupAfter[$0.id] ?? .distantPast) <= Date() }
@@ -439,9 +522,10 @@ final class Station: ObservableObject {
                 guard !Task.isCancelled, marker == token else { return }
                 lookupAfter[entry.key] = Date().addingTimeInterval(300)
                 do {
-                    let song = try await spotify.resolve(title:entry.title,artist:entry.artist)
+                    let song = try await spotify.resolve(title:entry.title,artist:entry.artist,catalogID:scheduleIDs[entry.key],strict:scheduleKeys.contains(entry.key))
                     guard marker == token else { return }
                     if let song { resolved[entry.key] = song }
+                    else if scheduleKeys.contains(entry.key) { missingScheduled.insert(entry.key) }
                 } catch let e as ServiceError where e.status == 429 {
                     guard marker == token else { return }
                     blockedUntil = Date().addingTimeInterval(e.wait); lookupAfter[entry.key] = blockedUntil; return
@@ -458,7 +542,7 @@ final class Station: ObservableObject {
         let nearbyWeather = weatherPoint.map { currentPoint.distance(to:$0) < 50000 } ?? false
         let weather = nearbyWeather && Date().timeIntervalSince(weatherAt) < 3600 ? conditions : nil
         return DriveContext(point:currentPoint, speed:max(0,location.speed), heading:location.course >= 0 ? location.course:nil,
-                            road:route?.road, elapsed:Date().timeIntervalSince(startTime), requested:energy,
+                            road:scheduled?.road ?? route?.road, elapsed:Date().timeIntervalSince(startTime), requested:energy,
                             wet:weather?.wet ?? false,daylight:weather?.day ?? (7..<19).contains(localHour))
     }
     func pulse() {
@@ -512,8 +596,23 @@ final class Station: ObservableObject {
         let roadSongs = (cloudSongs + RoadSong.selections).compactMap { selection in
             resolved[selection.key].map { Favorite(song:$0,energy:selection.energy) }
         }
-        guard var pick = mix.choose(context:drive,current:song.id,remaining:state.remaining,moments:personal+cues+nearby,
-                                    favorites:favorites,roadSongs:roadSongs) else { return }
+        let regular = mix.choose(context:drive,current:song.id,remaining:state.remaining,moments:personal+cues+nearby,
+                                 favorites:favorites,roadSongs:roadSongs)
+        var planned: Pick?
+        if regular?.personal != true, let km = scheduled?.position(drive) {
+            let countBefore = scheduled?.used.count
+            planned = scheduled?.next(km:km,speed:drive.speed,remaining:state.remaining,current:song,resolved:resolved,missing:missingScheduled)
+            if scheduled?.used.count != countBefore { saveScheduleProgress() }
+            if planned == nil, state.remaining > 15, lookupTask != nil,
+               let trip = scheduled,
+               trip.candidates(km:km,speed:drive.speed,remaining:state.remaining).contains(where:{
+                   let key = trip.schedule.tracks[$0].cue.key
+                   return resolved[key] == nil && !missingScheduled.contains(key)
+               }) {
+                status = "Matching the next scheduled recording"; pollAfter = Date().addingTimeInterval(7); return
+            }
+        }
+        guard var pick = planned ?? regular else { return }
         if !pick.personal, state.remaining > 18, lookupTask != nil, let program = selectedDriveProgram,
            programDrive.waitingForCue(in:program,context:drive,resolved:resolved,remaining:state.remaining,chosenID:pick.momentID) {
             pollAfter = Date().addingTimeInterval(7)
@@ -527,11 +626,11 @@ final class Station: ObservableObject {
         catch {
             guard marker == token else { return }
             if let service = error as? ServiceError, (400..<500).contains(service.status) { gate.rejected() }
-            else { mix.record(pick) } // A dropped reply may follow an accepted queue write.
+            else { record(pick) } // A dropped reply may follow an accepted queue write.
             throw error
         }
         guard marker == token else { return }
-        mix.record(pick); next = pick; log.insert(AirLog(pick:pick),at:0)
+        record(pick); next = pick; log.insert(AirLog(pick:pick),at:0)
         if log.count > 60 { log.removeLast() }
     }
     func pair(_ config: CompanionConfig) async {
@@ -555,9 +654,17 @@ final class Station: ObservableObject {
     func importPack(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            guard (try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max) <= 160_000 else { throw RadioError("Choose a trip JSON file smaller than 160 KB.") }
-            let data = try Data(contentsOf:url)
-            guard data.count <= 160_000 else { throw RadioError("Choose a trip JSON file smaller than 160 KB.") }
+            let limit = 32 * 1024 * 1024
+            guard (try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max) <= limit else { throw RadioError("Choose a drive JSON file under 32 MB.") }
+            let data = try Data(contentsOf:url,options:.mappedIfSafe)
+            guard data.count <= limit else { throw RadioError("Choose a drive JSON file under 32 MB.") }
+            struct Header: Decodable { var format: String? }
+            let format = try JSONDecoder().decode(Header.self,from:data).format
+            if format == "road-trip-radio-drive" {
+                try storeProgram(WebDriveSchedule.imported(data),replacing:true)
+                return
+            }
+            guard data.count <= 160_000 else { throw RadioError("Choose a full drive export or a cue pack under 160 KB.") }
             let contents = try JSONSerialization.jsonObject(with:data) as? [String:Any]
             if contents?["cues"] != nil {
                 try storeProgram(JSONDecoder().decode(DriveProgram.self,from:data),replacing:true)

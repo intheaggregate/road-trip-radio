@@ -233,11 +233,17 @@ struct DriveProgram: Codable {
     let name: String
     let cues: [DriveCue]
     var origin: Point? = nil
+    var webSchedule: WebDriveSchedule? = nil
 
     func validated() throws -> DriveProgram {
         func text(_ value: String, _ limit: Int) -> Bool {
             !value.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && value.count <= limit &&
                 value.rangeOfCharacter(from:.controlCharacters) == nil
+        }
+        if let webSchedule {
+            guard version == 1, text(name,160), cues.isEmpty, origin?.valid != false else { throw RadioError("Invalid web drive.") }
+            try webSchedule.validate()
+            return self
         }
         guard version == 1, text(name,160), origin?.valid != false, (1...60).contains(cues.count),
               Set(cues.map(\.id)).count == cues.count else { throw RadioError("Choose a version 1 driving program with unique cues.") }

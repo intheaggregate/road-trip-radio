@@ -216,17 +216,23 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         let json = try await call("search",query:["q":text,"type":"track","limit":"10"])
         return ((json["tracks"] as? Object)?["items"] as? [Object] ?? []).compactMap(Song.init(spotify:))
     }
-    func resolve(title requestedTitle: String, artist: String) async throws -> Song? {
-        let raw = try await search("track:" + requestedTitle + " artist:" + artist)
+    func resolve(title requestedTitle: String, artist: String, catalogID: String? = nil, strict: Bool = false) async throws -> Song? {
         func normal(_ text: String) -> String {
             text.folding(options:[.diacriticInsensitive,.caseInsensitive],locale:Locale(identifier:"en_US_POSIX"))
                 .components(separatedBy:CharacterSet.alphanumerics.inverted).joined()
         }
         let title = normal(requestedTitle), performer = normal(artist)
+        if let catalogID, catalogID.range(of:"^[A-Za-z0-9]{22}$",options:.regularExpression) != nil {
+            do {
+                if let s = Song(spotify:try await call("tracks/" + catalogID)),
+                   normal(s.title) == title, normal(s.artist) == performer { return s }
+            } catch let error as ServiceError where error.status == 404 || error.status == 400 { }
+        }
+        let raw = try await search("track:" + requestedTitle + " artist:" + artist)
         let recordings = raw.filter { normal($0.artist) == performer }
         if let original = recordings.first(where:{ normal($0.title) == title }) { return original }
         let variants = recordings.filter { normal($0.title.components(separatedBy:" - ").first ?? $0.title) == title }
-        return variants.first(where:{ $0.title.localizedCaseInsensitiveContains("remaster") }) ?? variants.first
+        return variants.first(where:{ $0.title.localizedCaseInsensitiveContains("remaster") }) ?? (strict ? nil : variants.first)
     }
     func lists() async throws -> [LibraryList] {
         let me = try await call("me")
