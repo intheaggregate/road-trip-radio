@@ -1,5 +1,46 @@
 import Foundation
 
+struct Device: Identifiable, Equatable {
+    let id: String, name: String, type: String
+    let active: Bool
+    var isPhone: Bool { type.caseInsensitiveCompare("Smartphone") == .orderedSame }
+}
+
+enum StartDevice: Equatable {
+    case use(Device), confirm(Device)
+
+    static func choose(available: [Device], selected: String, current: Device?, playing: Bool,
+                       confirmed: String? = nil) throws -> Self {
+        let phones = available.filter(\.isPhone)
+        let target: Device
+        if !selected.isEmpty {
+            guard let saved = available.first(where: { $0.id == selected }) else {
+                throw RadioError("The selected Spotify device is unavailable. Open Spotify on that device, then retry Start drive or choose another device in Settings.")
+            }
+            target = saved
+        } else if playing {
+            guard let current, let active = phones.first(where: { $0.id == current.id && $0.active }) else {
+                throw RadioError("Spotify is playing on another device. Open Spotify on this iPhone, select this iPhone for playback, then retry Start drive.")
+            }
+            target = active
+        } else if let active = phones.first(where: { $0.active }), phones.filter(\.active).count == 1 {
+            target = active
+        } else if phones.count == 1 {
+            target = phones[0]
+        } else if phones.isEmpty {
+            throw RadioError("Open Spotify on this iPhone, then return here and retry Start drive.")
+        } else {
+            throw RadioError("Several phones are available. Choose this iPhone under Settings → Play on, then retry Start drive.")
+        }
+        if let confirmed, target.id != confirmed {
+            throw RadioError("The Spotify device changed. Check Settings → Play on, then retry Start drive.")
+        }
+        let wouldSwitchPlayer = playing && current?.id != target.id
+        let unidentifiedPhone = selected.isEmpty && !target.active
+        return (wouldSwitchPlayer || unidentifiedPhone) && confirmed == nil ? .confirm(target) : .use(target)
+    }
+}
+
 enum Energy: String, Codable, CaseIterable, Identifiable {
     case automatic = "Automatic", mellow = "Mellow", cruise = "Cruising", upbeat = "Upbeat"
     var id: String { rawValue }

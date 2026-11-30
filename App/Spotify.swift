@@ -64,15 +64,11 @@ private struct Credentials: Codable {
     var client: String
 }
 
-struct Device: Identifiable {
-    let id: String, name: String, type: String
-    let active: Bool
+extension Device {
     init?(_ json: Object) {
         guard let id = json["id"] as? String, !id.isEmpty, json["is_restricted"] as? Bool != true else { return nil }
-        self.id = id
-        name = json["name"] as? String ?? "Spotify device"
-        type = json["type"] as? String ?? ""
-        active = json["is_active"] as? Bool ?? false
+        self.init(id:id,name:json["name"] as? String ?? "Spotify device",
+                  type:json["type"] as? String ?? "",active:json["is_active"] as? Bool ?? false)
     }
 }
 struct Player {
@@ -211,7 +207,10 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         else if let playlist { body = ["context_uri":"spotify:playlist:" + playlist] }
         else if !songs.isEmpty { body = ["uris":songs.prefix(40).map(\.uri)] }
         else { throw RadioError("Start a song in Spotify, then return to Drive.") }
-        _ = try await call("me/player/play",query:["device_id":device],method:"PUT",body:body)
+        do { _ = try await call("me/player/play",query:["device_id":device],method:"PUT",body:body) }
+        catch let error as ServiceError where error.status == 404 {
+            throw RadioError("Spotify couldn't start on the selected device. Open Spotify on that device, then return here and retry Start drive.")
+        }
     }
     func search(_ text: String) async throws -> [Song] {
         let json = try await call("search",query:["q":text,"type":"track","limit":"10"])

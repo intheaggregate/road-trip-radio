@@ -305,8 +305,10 @@ final class Station: ObservableObject {
         routeMarker = UUID(); previewTask?.cancel(); lookingAlongRoute = false; routeStories = []
         routeTask?.cancel(); routeTask = nil; routeBusy = false; route = nil
     }
-    func start() async {
+    @Published var startConfirmation: Device?
+    func start(confirmedDevice: String? = nil) async {
         guard !starting, !driving else { return }
+        startConfirmation = nil
         guard connected else { notice = "Connect your Spotify account in Settings first."; return }
         let generation = marker
         starting = true; defer { if marker == generation { starting = false } }
@@ -325,12 +327,27 @@ final class Station: ObservableObject {
             let available = try await spotify.devices()
             guard marker == generation else { return }
             devices = available
-            let choice = prefs.device.isEmpty ? available.first { $0.active && $0.type.lowercased() == "smartphone" } : available.first { $0.id == prefs.device }
-            guard let choice else { throw RadioError("Open Spotify on this iPhone and play a song, or choose the playback device in Settings.") }
+            let target = try StartDevice.choose(available:available,selected:prefs.device,current:state.device,
+                                                playing:state.playing,confirmed:confirmedDevice)
+            let choice: Device
+            switch target {
+            case .confirm(let device): startConfirmation = device; return
+            case .use(let device): choice = device
+            }
             if state.device?.id != choice.id || !state.playing {
-                if favorites.isEmpty && prefs.rotations.isEmpty && state.track == nil { reloadLibrary(); await libraryTask?.value }
+                let resume = state.device?.id == choice.id && state.track != nil
+                if !resume && favorites.isEmpty && prefs.rotations.isEmpty && prefs.likes { reloadLibrary(); await libraryTask?.value }
                 guard marker == generation else { return }
-                try await spotify.start(device:choice.id,playlist:prefs.rotations.first?.id,songs:favorites.map(\.song),resume:state.device?.id == choice.id && state.track != nil)
+                var songs = favorites.map(\.song)
+                if !resume && songs.isEmpty && prefs.rotations.isEmpty {
+                    let level = energy == .automatic ? Energy.cruise : energy
+                    for seed in RoadSong.selections where seed.energy == level {
+                        if let song = try await spotify.resolve(title:seed.title,artist:seed.artist) { songs = [song]; break }
+                        guard marker == generation else { return }
+                    }
+                }
+                guard marker == generation else { return }
+                try await spotify.start(device:choice.id,playlist:prefs.rotations.first?.id,songs:songs,resume:resume)
             }
             guard marker == generation else { return }
             activeDevice = choice.id; playerName = choice.name; driving = true; starting = false
@@ -350,6 +367,7 @@ final class Station: ObservableObject {
         } catch { if marker == generation { notice = error.localizedDescription } }
     }
     func stop() {
+        startConfirmation = nil
         marker = UUID(); driving = false; starting = false; gps.stop()
         for task in [tickTask,clockTask,contextTask,discoveryTask,lookupTask,libraryTask,liveTask,routeTask] { task?.cancel() }
         tickTask = nil; clockTask = nil; contextTask = nil; discoveryTask = nil; lookupTask = nil

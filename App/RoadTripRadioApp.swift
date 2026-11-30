@@ -30,6 +30,10 @@ struct RadioTabs: View {
             NavigationStack { SettingsScreen() }.tabItem { Label("Settings",systemImage:"slider.horizontal.3") }.tag(3)
         }
         .tint(pine)
+        .confirmationDialog("Start Spotify playback?",isPresented:Binding(get:{ station.startConfirmation != nil },set:{ if !$0 { station.startConfirmation = nil } }),titleVisibility:.visible,presenting:station.startConfirmation) { device in
+            Button("Start on " + device.name) { Task { await station.start(confirmedDevice:device.id) } }
+            Button("Cancel",role:.cancel) {}
+        } message: { device in Text("Use " + device.name + " for this drive? Starting here can move Spotify playback to this device.") }
         .onChange(of:phase) { _,new in if new == .active { station.pulse() } }
         .alert("Road Trip Radio",isPresented:Binding(get:{ !station.notice.isEmpty },set:{ if !$0 { station.notice = "" } })) {
             Button("OK") { station.notice = "" }
@@ -401,7 +405,7 @@ private struct SettingsScreen: View {
                 if station.connected {
                     Label("Connected",systemImage:"checkmark.circle.fill")
                     Picker("Play on",selection:Binding(get:{station.device},set:{station.device = $0})) {
-                        Text("Active phone").tag("")
+                        Text("Automatic phone selection").tag("")
                         ForEach(station.devices) { Text($0.name).tag($0.id) }
                     }.disabled(station.driving)
                     Button("Find devices") { Task { await station.refreshChoices() } }
