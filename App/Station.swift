@@ -142,6 +142,16 @@ final class Station: ObservableObject {
         if connected { refreshLibraryIfNeeded() }
     }
     var pins: [Pin] { prefs.pins }
+    func planningFavorites() async -> [Favorite] {
+        if connected {
+            refreshLibraryIfNeeded()
+            await libraryTask?.value
+        }
+        return favorites
+    }
+    var privateTrackKeys: Set<String> {
+        Set(favorites.map { CueTrack(title:$0.song.title,artist:$0.song.artist).key })
+    }
     var rotations: [Rotation] { prefs.rotations }
     var energy: Energy { get { prefs.energy } set { prefs.energy = newValue; save() } }
     var likes: Bool { get { prefs.likes } set { prefs.likes = newValue; save(); reloadLibrary() } }
@@ -266,10 +276,10 @@ final class Station: ObservableObject {
     }
     var highlights: [(String,String)] {
         guard let route else { return [] }
-        let records = pins.map { ($0.place,$0.song.title,$0.point) } + allStories.map { ($0.place,$0.title,$0.point) }
-        return records.compactMap { name,title,point -> (Double,String,String)? in
+        let records = pins.map { ($0.place,$0.song.title,$0.point,1500.0) } + allStories.map { ($0.place,$0.title,$0.point,$0.areaRadius ?? 750) }
+        return records.compactMap { name,title,point,radius -> (Double,String,String)? in
             let p = route.road.projection(point)
-            return p.away < 1500 ? (p.along,name,title) : nil
+            return p.away <= radius ? (p.along,name,title) : nil
         }.sorted { $0.0 < $1.0 }.prefix(12).map { ($0.1,$0.2) }
     }
     private func save() {
@@ -296,6 +306,7 @@ final class Station: ObservableObject {
     }
     func disconnect() {
         stop(); spotify.disconnect(); connected = false
+        clearRoute()
         prefs.pins = []; prefs.rotations = []; prefs.device = ""; prefs.likes = true; prefs.includeTop = true; save()
         libraryRefreshed = nil
         lists = []; devices = []; favorites = []; resolved = [:]; current = nil; next = nil; log = []; libraryStatus = ""
@@ -329,13 +340,15 @@ final class Station: ObservableObject {
             defer { if !Task.isCancelled { libraryTask = nil } }
             var next: [Favorite] = [], problems: [String] = []
             var top = Set<String>()
+            var affinity = [String:Double]()
             var rateLimited = false
             if useTop, spotify.canReadTop {
-                for period in ["short_term","medium_term","long_term"] {
+                for (period,weight) in [("short_term",3.0),("medium_term",2.0),("long_term",2.0)] {
                     do {
                         let tracks = try await spotify.topTracks(period:period)
-                        for song in tracks where top.insert(song.id).inserted {
-                            next.append(Favorite(song:song,energy:.automatic,fromTopTracks:true))
+                        for (rank,song) in tracks.enumerated() {
+                            affinity[song.id,default:0] += weight / (1 + Double(rank)/20)
+                            if top.insert(song.id).inserted { next.append(Favorite(song:song,energy:.automatic,fromTopTracks:true)) }
                         }
                     } catch {
                         problems.append("Top tracks · " + error.localizedDescription)
@@ -359,6 +372,7 @@ final class Station: ObservableObject {
                 }
             }
             guard !Task.isCancelled else { return }
+            for i in next.indices { next[i].affinity = affinity[next[i].song.id] ?? 0 }
             favorites = next.shuffled()
             libraryRefreshed = Date()
             let count = Set(next.map { $0.song.id }).count
@@ -391,15 +405,19 @@ final class Station: ObservableObject {
         routeStories = []; lookingAlongRoute = true
         previewTask = Task {
             defer { if routeMarker == token { lookingAlongRoute = false } }
-            let road = plan.road
-            for fraction in [0.45,1.0] {
-                guard let index = road.distances.firstIndex(where:{ $0 >= road.length * fraction }),
-                      routeMarker == token, !Task.isCancelled else { return }
-                let p = road.points[index]
-                let town = try? await Town.find(CLLocation(latitude:p.latitude,longitude:p.longitude))
-                if let found = try? await music.stories(near:p,town:town), routeMarker == token {
-                    routeStories += found
-                }
+            let library = await planningFavorites()
+            let known = seed + prefs.stories + localStories
+            let blocked = Set(avoidedSuggestions.map(\.key) + pins.map { CueTrack(title:$0.song.title,artist:$0.song.artist).key })
+            let reserved = pins.compactMap { pin -> Double? in
+                let p = plan.road.projection(pin.point)
+                return p.away <= 1500 ? p.along : nil
+            }
+            for online in [false,true] {
+                guard routeMarker == token, !Task.isCancelled else { return }
+                let found = await RouteMusicResearch.stops(on:plan.road,known:known,favorites:library,
+                                                          excluding:blocked,reserved:reserved,online:online)
+                guard routeMarker == token, !Task.isCancelled else { return }
+                routeStories = found.compactMap(\.reference)
             }
         }
     }
@@ -571,6 +589,8 @@ final class Station: ObservableObject {
         let pending = soundtrack.filter { resolved[$0.key] == nil && (lookupAfter[$0.key] ?? .distantPast) <= Date() }
         let nearby = allStories.filter { $0.point.distance(to:p) < 30000 && resolved[$0.id] == nil && (lookupAfter[$0.id] ?? .distantPast) <= Date() }
             .sorted { $0.point.distance(to:p) < $1.point.distance(to:p) }
+        for track in pending where track.spotifyTrackID != nil { scheduleIDs[track.key] = track.spotifyTrackID }
+        for story in nearby where story.spotifyTrackID != nil { scheduleIDs[story.id] = story.spotifyTrackID }
         let target = drive?.energy ?? .cruise
         let choices = (drive.map(cloudMusic) ?? []) + RoadSong.selections
         var knownMusic = Set<String>()
@@ -586,7 +606,8 @@ final class Station: ObservableObject {
                 guard !Task.isCancelled, marker == token else { return }
                 lookupAfter[entry.key] = Date().addingTimeInterval(300)
                 do {
-                    let song = try await spotify.resolve(title:entry.title,artist:entry.artist,catalogID:scheduleIDs[entry.key],strict:scheduleKeys.contains(entry.key))
+                    let song = try await spotify.resolve(title:entry.title,artist:entry.artist,catalogID:scheduleIDs[entry.key],
+                                                         strict:scheduleKeys.contains(entry.key) || scheduleIDs[entry.key] != nil)
                     guard marker == token else { return }
                     if let song { resolved[entry.key] = song }
                     else if scheduleKeys.contains(entry.key) { missingScheduled.insert(entry.key) }

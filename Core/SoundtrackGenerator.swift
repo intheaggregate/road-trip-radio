@@ -11,6 +11,7 @@ struct SoundtrackSlot: Identifiable {
     var instruction: String = ""
     var lockedTrack: CueTrack? = nil
     var reference: Story? = nil
+    var libraryPicks: [CueTrack] = []
 }
 
 struct DraftCue: Codable {
@@ -108,13 +109,18 @@ enum SoundtrackGenerator {
         try check(slots)
         guard taste.count <= 2000 else { throw RadioError("Keep your taste brief within 2,000 characters.") }
         let chapters = slots.compactMap { slot -> Chapter? in
-            guard slot.lockedTrack == nil else { return nil }
+            guard slot.lockedTrack == nil, slot.reference?.spotifyTrackID == nil else { return nil }
             let evidence = reference(for:slot).map { PromptReference(title:$0.title,artist:$0.artist,place:$0.place) }
             if slot.reference != nil && evidence == nil { return nil }
             return Chapter(slotID:slot.id,label:slot.label,trigger:slot.trigger,note:slot.instruction,
                            maximumTracks:evidence == nil ? trackLimit(slot.trigger) : 1,reference:evidence)
         }
-        var seen = Set(slots.compactMap(\.lockedTrack).map(key))
+        let local = slots.compactMap { slot -> CueTrack? in
+            if let fixed = slot.lockedTrack { return fixed }
+            guard let story = slot.reference, story.spotifyTrackID != nil else { return nil }
+            return CueTrack(title:story.title,artist:story.artist)
+        }
+        var seen = Set((local + slots.flatMap(\.libraryPicks)).map(key))
         let negatives = rejected.reversed().filter { valid($0) && seen.insert(key($0)).inserted }.prefix(32)
         let brief = Brief(taste:taste,chapters:chapters,rejected:Array(negatives))
         let encoder = JSONEncoder()
@@ -144,7 +150,7 @@ enum SoundtrackGenerator {
         if let fixed = slot.lockedTrack { return [fixed] }
         guard let draft, draft.slotID == slot.id else { return [] }
         var used = Set(rejected.map(key))
-        let evidence = reference(for:slot).map { CueTrack(title:$0.title,artist:$0.artist) }
+        let evidence = reference(for:slot).map { CueTrack(title:$0.title,artist:$0.artist,spotifyTrackID:$0.spotifyTrackID) }
         if slot.reference != nil && evidence == nil { return [] }
         let options = draft.tracks.compactMap { entry -> CueTrack? in
             let track = CueTrack(title:entry.title.trimmingCharacters(in:.whitespacesAndNewlines),
@@ -153,7 +159,7 @@ enum SoundtrackGenerator {
             let identity = key(track)
             if let evidence, key(evidence) != identity { return nil }
             guard used.insert(identity).inserted else { return nil }
-            return evidence ?? track
+            return evidence ?? slot.libraryPicks.first(where:{ key($0) == identity }) ?? track
         }
         return Array(options.prefix(trackLimit(slot.trigger)))
     }
@@ -165,6 +171,9 @@ enum SoundtrackGenerator {
             return story.reason
         }
         if slot.lockedTrack != nil { return "Your chosen song for this moment." }
+        if !selected.isEmpty, selected.allSatisfy({ pick in slot.libraryPicks.contains(where:{ key($0) == key(pick) }) }) {
+            return "From your Spotify listening rotation for this part of the drive."
+        }
         switch draft?.slotID == slot.id ? draft?.reason : nil {
         case "pulse": return "A rhythmic lift on this stretch."
         case "build": return "A gradual build as the road unfolds."

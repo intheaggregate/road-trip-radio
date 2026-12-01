@@ -250,9 +250,23 @@ private enum BuilderSearch: String, Identifiable {
                 i += 1; proposed = mapped.name + " (\(i))"
             }
             name = proposed
+            activity = "Matching music to places on this route…"
+            try await addConnections(mapped,online:false)
+            let library = await station.planningFavorites()
+            let unavailable = Set((slots.flatMap(choices) + station.avoidedSuggestions).map(\.key))
+            let rotation = RouteMusicIndex.rotation(for:slots,on:mapped.road,starting:Date(),energy:station.energy,
+                                                   favorites:library,excluding:unavailable)
+            try Task.checkCancellation()
+            for i in slots.indices {
+                let id = slots[i].id
+                if let picks = rotation[id] {
+                    slots[i].libraryPicks = picks
+                    drafts[id] = DraftCue(slotID:id,tracks:picks)
+                }
+            }
             if wantsDraft {
                 activity = "Finding songs for the route…"
-                let open = slots.filter { $0.lockedTrack == nil }
+                let open = slots.filter { $0.lockedTrack == nil && $0.reference == nil }
                 if !open.isEmpty { try await generate(open) }
             }
         }
@@ -278,17 +292,33 @@ private enum BuilderSearch: String, Identifiable {
     }
     private func research(_ route: BuilderRoute) {
         run("Checking music connections along the road…") {
-            let found = await RouteMusicResearch.stops(on:route.road,known:station.allStories)
-            try Task.checkCancellation()
-            let new = found.filter { candidate in !slots.contains(where:{ $0.id == candidate.id }) }
-            for slot in new {
-                guard let story = slot.reference else { continue }
-                slots.append(slot)
-                drafts[slot.id] = DraftCue(slotID:slot.id,tracks:[CueTrack(title:story.title,artist:story.artist)])
-            }
-            sortSlots()
-            message = new.isEmpty ? "No new documented music connections found along this route." : "Added \(new.count) documented music connections."
+            try await addConnections(route,online:true)
         }
+    }
+    private func addConnections(_ route: BuilderRoute, online: Bool) async throws {
+        let library = await station.planningFavorites()
+        try Task.checkCancellation()
+        let reserved = slots.filter { $0.lockedTrack != nil || $0.reference != nil }.compactMap { slot -> Double? in
+            guard let p = slot.path.last else { return nil }
+            return route.road.projection(p).along
+        } + station.pins.compactMap { pin -> Double? in
+            let pos = route.road.projection(pin.point)
+            return pos.away <= 1500 ? pos.along : nil
+        }
+        let excluded = Set((slots.flatMap(choices) + station.avoidedSuggestions).map(\.key) +
+                           station.pins.map { CueTrack(title:$0.song.title,artist:$0.song.artist).key })
+        let limit = min(60 - slots.count, RouteMusicIndex.budget(for:route.road) - slots.filter { $0.reference != nil }.count)
+        let found = await RouteMusicResearch.stops(on:route.road,known:station.allStories,favorites:library,
+                                                  limit:limit,excluding:excluded,reserved:reserved,online:online)
+        try Task.checkCancellation()
+        let fresh = found.filter { candidate in !slots.contains(where:{ $0.id == candidate.id }) }
+        for slot in fresh {
+            guard let story = slot.reference else { continue }
+            slots.append(slot)
+            drafts[slot.id] = DraftCue(slotID:slot.id,tracks:[CueTrack(title:story.title,artist:story.artist,spotifyTrackID:story.spotifyTrackID)])
+        }
+        sortSlots()
+        if online { message = fresh.isEmpty ? "No further documented stops for this route." : "Added \(fresh.count) documented music connections." }
     }
     private func reject(_ track: CueTrack, in slot: SoundtrackSlot, standing: Bool) {
         if standing { station.avoidSuggestion(track) }
@@ -299,7 +329,7 @@ private enum BuilderSearch: String, Identifiable {
         // Locked titles and Spotify metadata never enter the planning prompt.
         let otherPicks = slots.filter { !ids.contains($0.id) && $0.lockedTrack == nil && $0.reference == nil }.flatMap(choices)
         let locked = slots.compactMap(\.lockedTrack)
-        let fixedKeys = Set(locked.map(\.key))
+        let fixedKeys = Set((locked + slots.flatMap(\.libraryPicks)).map(\.key)).union(station.privateTrackKeys)
         let oldPicks = targets.count == 1 ? (drafts[targets[0].id]?.tracks ?? []) : []
         let theseSkips = targets.count == 1 ? (rejected[targets[0].id] ?? []) : []
         let avoid = (otherPicks + station.avoidedSuggestions + oldPicks + theseSkips).filter { !fixedKeys.contains($0.key) }

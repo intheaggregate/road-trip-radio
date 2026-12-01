@@ -89,7 +89,8 @@ extension Song {
               let title = json["name"] as? String, let artist = (json["artists"] as? [Object])?.first?["name"] as? String else { return nil }
         let images = (json["album"] as? Object)?["images"] as? [Object]
         self.init(id: id, title: title, artist: artist, seconds: (json["duration_ms"] as? Double ?? 0) / 1000,
-                  artwork: (images?.first?["url"] as? String).flatMap(URL.init(string:)))
+                  artwork: (images?.first?["url"] as? String).flatMap(URL.init(string:)),
+                  spotifyArtistID: (json["artists"] as? [Object])?.first?["id"] as? String)
     }
 }
 

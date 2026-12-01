@@ -82,7 +82,13 @@ struct Road {
     }
     func point(atDistance distance: Double) -> Point? {
         guard let first = points.first, distance > 0 else { return points.first }
-        guard let end = distances.firstIndex(where:{ $0 >= distance }), end > 0 else { return points.last ?? first }
+        var low = 1, high = distances.count
+        while low < high {
+            let mid = (low + high) / 2
+            if distances[mid] < distance { low = mid + 1 } else { high = mid }
+        }
+        let end = low
+        guard end < distances.count else { return points.last ?? first }
         let a = points[end - 1], b = points[end]
         let fraction = (distance - distances[end - 1]) / (distances[end] - distances[end - 1])
         var delta = b.longitude - a.longitude
@@ -115,6 +121,7 @@ struct Song: Codable, Hashable, Identifiable {
     var artist: String
     var seconds: Double
     var artwork: URL? = nil
+    var spotifyArtistID: String? = nil
     var uri: String { "spotify:track:" + id }
     var link: URL { URL(string: "https://open.spotify.com/track/" + id)! }
 }
@@ -136,6 +143,7 @@ struct Story: Codable, Hashable, Identifiable {
     var reason: String
     var source: String
     var areaRadius: Double? = nil
+    var spotifyTrackID: String? = nil
     var point: Point { Point(latitude: latitude, longitude: longitude) }
     var id: String { "\(place)|\(artist)|\(title)|\(latitude)|\(longitude)" }
     var valid: Bool {
@@ -178,6 +186,7 @@ struct Favorite {
     let song: Song
     let energy: Energy
     var fromTopTracks = false
+    var affinity = 0.0
 }
 
 struct RoadSong {
@@ -219,6 +228,7 @@ enum CueTrigger: String, Codable {
 struct CueTrack: Codable, Hashable {
     var title: String
     var artist: String
+    var spotifyTrackID: String? = nil
     var key: String { "program|\(artist.lowercased())|\(title.lowercased())" }
 }
 

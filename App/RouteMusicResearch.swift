@@ -2,43 +2,50 @@ import CoreLocation
 import CryptoKit
 import Foundation
 
-@MainActor enum RouteMusicResearch {
-    /// Imported notes and recording credits must fall on the selected road to become candidates.
-    static func stops(on road: Road, known: [Story]) async -> [SoundtrackSlot] {
-        guard road.length > 0 else { return [] }
-        var stories = known
-        func candidates() -> [SoundtrackSlot] {
-            var seen = Set<String>()
-            let matches = stories.compactMap { story -> (story:Story, along:Double, away:Double)? in
-                guard story.valid else { return nil }
-                let projection = road.projection(story.point)
-                guard projection.away <= (story.areaRadius ?? 750) else { return nil }
-                return (story,projection.along,projection.away)
-            }.sorted { $0.away < $1.away }
-            var chosen: [(slot:SoundtrackSlot, along:Double)] = []
-            for match in matches {
-                let story = match.story
-                let track = CueTrack(title:story.title,artist:story.artist)
-                guard !seen.contains(track.key),
-                      !chosen.contains(where:{ abs($0.along - match.along) < 1200 }) else { continue }
-                seen.insert(track.key)
-                let identifier = SHA256.hash(data:Data(story.id.utf8)).prefix(8).map { String(format:"%02x",$0) }.joined()
-                let slot = SoundtrackSlot(id:"recording-" + identifier,label:story.place,trigger:.nearby,
-                                          path:[story.point],radius:story.areaRadius ?? 850,reference:story)
-                chosen.append((slot,match.along))
-                if chosen.count == 3 { break }
+private actor MusicEvidenceStore {
+    static let shared = MusicEvidenceStore()
+    private lazy var index: RouteMusicIndex = {
+        guard let url = Bundle.main.url(forResource:"MusicPlaces",withExtension:"json"),
+              let data = try? Data(contentsOf:url,options:.mappedIfSafe),
+              let index = try? JSONDecoder().decode(RouteMusicIndex.self,from:data) else { return RouteMusicIndex(places:[]) }
+        return index
+    }()
+    func candidates(_ road: Road, favorites: [Favorite], known: [Story]) -> [RouteMusicIndex.Candidate] {
+        index.candidates(on:road,favorites:favorites,known:known)
+    }
+}
+
+enum RouteMusicResearch {
+    static func stops(on road: Road, known: [Story], favorites: [Favorite], limit: Int = 26,
+                      excluding: Set<String> = [], reserved: [Double] = [], online: Bool = false) async -> [SoundtrackSlot] {
+        guard road.length > 0, limit > 0, !Task.isCancelled else { return [] }
+        var candidates = await MusicEvidenceStore.shared.candidates(road,favorites:favorites,known:known)
+        if online {
+            let deadline = Date().addingTimeInterval(23)
+            // Fill the largest gaps first, so even a slow provider can contribute.
+            let fractions = RouteMusicIndex.scanFractions(for:road)
+            let positions = reserved + candidates.map(\.along)
+            func gap(_ f: Double) -> Double {
+                positions.map { abs($0 - f * road.length) }.min() ?? min(f,1-f) * road.length
             }
-            return chosen.sorted { $0.along < $1.along }.map { $0.slot }
+            for fraction in fractions.sorted(by:{ gap($0) > gap($1) }) {
+                let time = deadline.timeIntervalSinceNow
+                guard !Task.isCancelled, time > 1, let p = road.point(atDistance:road.length * fraction) else { break }
+                if let found = await lookup(p,seconds:min(time,9)) {
+                    candidates += RouteMusicIndex(places:[]).candidates(on:road,favorites:favorites,known:found)
+                }
+            }
         }
-        for fraction in [0.45,0.85] {
-            guard !Task.isCancelled, candidates().count < 3 else { break }
-            guard let point = road.point(atDistance:road.length * fraction) else { continue }
-            if let result = await lookup(point) { stories.append(contentsOf:result) }
+        guard !Task.isCancelled else { return [] }
+        let selected = RouteMusicIndex.select(candidates,on:road,limit:limit,excluding:excluding,reserved:reserved)
+        return selected.map { story in
+            let hash = SHA256.hash(data:Data(story.id.utf8)).prefix(8).map { String(format:"%02x",$0) }.joined()
+            return SoundtrackSlot(id:"recording-" + hash,label:story.place,trigger:.nearby,
+                                  path:[story.point],radius:story.areaRadius ?? 750,reference:story)
         }
-        return Task.isCancelled ? [] : candidates()
     }
 
-    private static func lookup(_ point: Point) async -> [Story]? {
+    private static func lookup(_ point: Point, seconds: Double) async -> [Story]? {
         await withTaskGroup(of:[Story]?.self) { group in
             group.addTask {
                 let location = CLLocation(latitude:point.latitude,longitude:point.longitude)
@@ -47,7 +54,7 @@ import Foundation
                 return try? await MusicMap.shared.stories(near:point,town:town)
             }
             group.addTask {
-                try? await Task.sleep(nanoseconds:15_000_000_000)
+                try? await Task.sleep(nanoseconds:UInt64(seconds * 1_000_000_000))
                 return nil
             }
             let first = await group.next()

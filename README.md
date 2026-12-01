@@ -2,6 +2,12 @@
 
 A personal iPhone DJ for Spotify Premium. Tap **Start drive** to follow your location, or choose **Plan a drive** to preview musical stops along a destination route. The station considers daylight, weather, your chosen energy, and the time left in the current song. Your own pins take priority at natural track boundaries.
 
+**Map this drive** checks the road against a bundled index of 4,595 places with documented music connections. Where one of your Spotify artists formed or was born, the planner can pick a recording you actually listen to. It matches the performer’s Spotify ID and gives more weight to recordings that recur in your top tracks. It also looks for documented song subjects, settings, and recording sites. Open a chapter’s **Music connection** link to read the evidence. Long drives can have more of these moments. Your pins take priority. The index works on the phone, including when an online music lookup is unavailable.
+
+Between those places, the planner draws the opening, road stretches and arrival from your rotation. It considers the estimated local time, the length of the stretch, your most-played tracks, and any energy labels you assigned to playlists. The live station also responds to current weather as you drive.
+
+The index combines place names and coordinates adapted from GeoNames cities15000 under CC BY 4.0 with artist and recording statements from Wikidata under CC0. The geographic match and listening-history ranking run on the iPhone. [GeoNames](https://www.geonames.org/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Wikidata data license](https://www.wikidata.org/wiki/Wikidata:Licensing)
+
 ## Install on your iPhone from Windows
 
 1. Extract the Windows kit and locate **RoadTripRadio.ipa**. It runs on iPhone with iOS 17 or later. To get a fresh copy from GitHub, open the latest successful **Build iPhone app** run and download **Artifacts → RoadTripRadio-iPhone**. Extract that ZIP once. [Builds](https://github.com/intheaggregate/road-trip-radio/actions/workflows/iphone.yml)
