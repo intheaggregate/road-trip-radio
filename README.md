@@ -57,6 +57,14 @@ Town locations use [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https
 
 To use sourced song or suite research from the web studio, open **Places → Import trip file** and pick the song context JSON from Files. The next full drive uses its song settings, regional connections, moods and ordered works. Swipe a research pack in Places to remove it.
 
+## Use your own AI chat
+
+On the iPhone, open **Drive → Create a soundtrack**, choose both places, then tap **Research with my AI chat**. Choose ChatGPT, Claude, Gemini, Microsoft Copilot, Perplexity, or another chat. Review the request, copy it, and use your existing account to ask for songs connected to the places and road conditions. The phone sends no Spotify history or precise addresses through this flow.
+
+Copy the reply back to **My AI chat**, review the songs and their sources, and tap **Use these music notes**. Build the full drive to use them. You can return through **Places → Resume my AI chat research** if you leave the app. Saved notes also work on later routes through the same places.
+
+For automatic planning and optional live picks with Poe, go to **Settings → Automatic song suggestions → AI account → Poe**. Enter a key from your Poe account and the model you want. **Connect Poe** checks your balance and saves the key in the iPhone Keychain. Generate a soundtrack or turn on **Use Poe points during drives** to use your own point balance. Poe requires an eligible plan or add-on points for paid models. [Poe keys](https://poe.com/api/keys) · [Poe account usage](https://creator.poe.com/docs/external-applications/external-application-guide)
+
 ## Optional live picks with ChatGPT
 
 In **Settings**, select **Continue with ChatGPT**, approve plan usage, and enable live picks for drives. The iPhone contacts OpenAI directly over Wi-Fi or cellular using your eligible ChatGPT plan. Your PC can be off. The phone sends the approximate town, weather, energy and, where enabled, the regional musical style. Spotify account information and exact GPS coordinates stay on the phone during this request. Spotify receives track searches and playback commands separately. [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart)

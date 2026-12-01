@@ -1,5 +1,6 @@
 import MapKit
 import SwiftUI
+import UIKit
 
 private enum BuilderSearch: String, Identifiable {
     case start = "Starting point", end = "Destination", via = "Drive through", landmark = "Find a landmark"
@@ -28,6 +29,7 @@ private enum BuilderSearch: String, Identifiable {
     @State private var activity = ""
     @State private var task: Task<Void,Never>?
     @State private var generation = UUID()
+    @State private var chat: ChatTripRequest?
 
     private var working: Bool { !activity.isEmpty }
     private var brief: String {
@@ -97,6 +99,11 @@ private enum BuilderSearch: String, Identifiable {
         .sheet(isPresented:$placingPin) {
             if let route { RoutePinPicker(route:route,save:addLandmark) }
         }
+        .sheet(item:$chat) { request in
+            ChatTripEditor(request:request) {
+                chat=nil; message="Music research saved. Build the full drive to use your picks."
+            }
+        }
         .confirmationDialog("Choose a different route?",isPresented:$changingRoute) {
             Button("Clear this draft and change route",role:.destructive) {
                 route = nil; slots = []; drafts = [:]; rejected = [:]; message = ""
@@ -162,8 +169,10 @@ private enum BuilderSearch: String, Identifiable {
         Section {
             Button(station.connected ? "Build my full drive" : "Build a discovery drive") { fullStation(nil) }
                 .disabled(start == nil || finish == nil)
+            Button("Research with my AI chat") { prepareChat(nil) }
+                .disabled(start == nil || finish == nil)
             if cloud.canGenerateSoundtrack {
-                Button("Generate soundtrack with ChatGPT") { mapRoute(generate:true) }
+                Button("Generate soundtrack with "+cloud.provider.rawValue) { mapRoute(generate:true) }
                     .disabled(start == nil || finish == nil)
                 Button("Map route and set exact songs first") { mapRoute(generate:false) }
                     .disabled(start == nil || finish == nil)
@@ -174,11 +183,11 @@ private enum BuilderSearch: String, Identifiable {
         } footer: { consent }
     }
     private var consent: some View {
-        Text("Generating sends route chapter names, your music notes and previous song feedback to ChatGPT using your plan. The phone keeps the route geometry and fixed song requests.")
+        Text("Generating sends route chapter names, your music notes and previous song feedback to "+cloud.provider.rawValue+". The phone keeps the route geometry and fixed song requests.")
     }
     private var cloudConnection: some View {
-        NavigationLink("Connect ChatGPT for suggestions") {
-            Form { CloudRadioSettings(cloud:cloud) }.navigationTitle("ChatGPT")
+        NavigationLink("Connect an AI account for automatic picks") {
+            Form { CloudRadioSettings(cloud:cloud) }.navigationTitle("AI accounts")
         }
     }
     private func mappedRoute(_ route: BuilderRoute) -> some View {
@@ -192,6 +201,7 @@ private enum BuilderSearch: String, Identifiable {
     private func chapterActions(_ route: BuilderRoute) -> some View {
         Section {
             Button("Build the full drive with these song pins") { fullStation(route) }
+            Button("Research with my AI chat") { prepareChat(route) }
             if cloud.canGenerateSoundtrack {
                 let open = slots.filter { $0.lockedTrack == nil && choices($0).isEmpty && $0.reference == nil }
                 if !open.isEmpty {
@@ -240,6 +250,19 @@ private enum BuilderSearch: String, Identifiable {
             if let cue { Text(cue.reason) }
             else if slot.trigger == .nearby { Text("Plays only if you actually pass within \(Int(slot.radius)) m of the pin.") }
             else if slot.trigger == .approach { Text("Follows the mapped approach in this direction.") }
+        }
+    }
+    private func prepareChat(_ ready:BuilderRoute?) {
+        guard let start,let finish else { return }
+        run("Preparing public places and road conditions…") {
+            let map:BuilderRoute
+            if let ready { map=ready } else { map=try await BuilderRoute.make(from:start,via:via,to:finish) }
+            let request=try await FullStation.chatRequest(map,from:start.placemark.locality ?? "Departure",to:finish.placemark.locality ?? "Arrival")
+            try Task.checkCancellation()
+            if ready == nil {
+                route=map;slots=station.applyRituals(to:map.slots);name=map.name;sortSlots()
+            }
+            station.keepChat(request);chat=request
         }
     }
     private func fullStation(_ ready: BuilderRoute?) {
@@ -388,6 +411,73 @@ private enum BuilderSearch: String, Identifiable {
     }
     private func cancel() {
         generation = UUID(); task?.cancel(); task = nil; activity = ""
+    }
+}
+
+struct ChatTripEditor: View {
+    @EnvironmentObject private var station: Station
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("radio.pretrip.chat.v1") private var selected="chatgpt"
+    @State private var reply=""
+    @State private var review:ChatTripNotes?
+    @State private var pack:Data?
+    @State private var status=""
+    let request:ChatTripRequest
+    let saved:()->Void
+    private var account: ChatTripRequest.Account? { request.accounts.first { $0.id==selected } }
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Chat account",selection:$selected) {
+                        ForEach(request.accounts) { Text($0.name).tag($0.id) }
+                    }
+                    DisclosureGroup("Review the request") { Text(request.prompt).font(.footnote).textSelection(.enabled) }
+                    Button(account?.url == nil ? "Copy request" : "Copy request and open "+(account?.name ?? "chat")) {
+                        UIPasteboard.general.string=request.prompt
+                        if let url=account?.url { openURL(url) }
+                        status="Paste the request in your chat and copy its reply."
+                    }
+                } header:{Text("Research this route")} footer:{
+                    Text("Use your usual account in its own app or browser. The request includes public places and driving conditions. Your Spotify listening and exact addresses stay on this iPhone.")
+                }
+                Section("Reply from your chat") {
+                    TextField("Paste the reply here",text:$reply,axis:.vertical).lineLimit(3...8)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of:reply) { _,_ in review=nil;pack=nil;status="" }
+                    Button("Review music and sources") {
+                        do {
+                            guard let engine=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
+                            let data=try StationScorer.chatReply(reply,request:request,engineURL:engine)
+                            review=try JSONDecoder().decode(ChatTripNotes.self,from:data);pack=data;status=""
+                        } catch { status=error.localizedDescription }
+                    }.disabled(reply.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+                if let review, let pack {
+                    Section(review.name) {
+                        ForEach(Array(review.facts.enumerated()),id:\.offset) { _,fact in
+                            note(title:fact.title+" · "+fact.artist,reason:fact.reason,source:fact.source)
+                        }
+                        ForEach(Array(review.sequences.enumerated()),id:\.offset) { _,work in
+                            note(title:work.work+" · "+work.artist,reason:work.reason,source:work.source)
+                        }
+                        Button(station.songContextPacks[review.name] == nil ? "Use these music notes" : "Replace saved notes with this name") {
+                            do { try station.storeSongNotes(pack);station.keepChat(nil);saved();dismiss() }
+                            catch { status=error.localizedDescription }
+                        }
+                    }
+                }
+                if !status.isEmpty { Text(status).font(.footnote) }
+            }.navigationTitle("My AI chat").navigationBarTitleDisplayMode(.inline)
+             .toolbar { Button("Close") { dismiss() } }
+        }
+    }
+    private func note(title:String,reason:String,source:URL)->some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(title).font(.headline);Text(reason).font(.footnote)
+            Link("Open source",destination:source).font(.footnote)
+        }
     }
 }
 

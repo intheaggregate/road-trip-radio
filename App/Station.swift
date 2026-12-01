@@ -74,6 +74,8 @@ final class Station: ObservableObject {
     private let programsKey = "radio.drivePrograms.v1"
     @Published private var importedPrograms: [DriveProgram] = []
     @Published private(set) var songContextPacks: [String:Data] = [:]
+    @Published private(set) var pendingChat = UserDefaults.standard.data(forKey:"radio.pendingChat.v1")
+        .flatMap { try? JSONDecoder().decode(ChatTripRequest.self,from:$0) }
     @Published private(set) var avoidedSuggestions: [CueTrack] =
         UserDefaults.standard.data(forKey:"radio.avoidedSuggestions").flatMap { try? JSONDecoder().decode([CueTrack].self,from:$0) } ?? []
     @Published private(set) var savedRituals: [SavedRitual] =
@@ -722,7 +724,7 @@ final class Station: ObservableObject {
             return
         }
         if pick.momentID == "energy|" + pick.song.id, cloudSongs.contains(where:{ resolved[$0.key]?.id == pick.song.id }) {
-            pick.reason += " Suggested by ChatGPT for this stretch."
+            pick.reason += " Suggested by "+cloud.provider.rawValue+" for this stretch."
         }
         gate.reserve(pick,from:song.id,now:Date()); heldQueueOrigin = song.id
         do { try await spotify.enqueue(pick.song,device:activeDevice) }
@@ -755,6 +757,17 @@ final class Station: ObservableObject {
         if driving, let point { resolveNear(point) }
     }
     private struct ContextHeader: Decodable { let name:String }
+    func keepChat(_ request:ChatTripRequest?) {
+        if let request, let data=try? JSONEncoder().encode(request) { UserDefaults.standard.set(data,forKey:"radio.pendingChat.v1") }
+        else { UserDefaults.standard.removeObject(forKey:"radio.pendingChat.v1") }
+        pendingChat=request
+    }
+    func storeSongNotes(_ pack:Data) throws {
+        let header=try JSONDecoder().decode(ContextHeader.self,from:pack)
+        try pack.write(to:contextFile(header.name),options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+        songContextPacks[header.name]=pack
+        researchStatus=header.name+" is ready for your next drive."
+    }
     private func contextFile(_ name:String) throws -> URL {
         let hash=SHA256.hash(data:Data(name.utf8)).map{String(format:"%02x",$0)}.joined()
         return try Self.scheduleFolder("Song context").appendingPathComponent(hash+".json")
@@ -782,10 +795,7 @@ final class Station: ObservableObject {
             if format=="road-trip-radio-song-context" {
                 guard let engine=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
                 let pack=try StationScorer.validateContext(data,engineURL:engine)
-                let header=try JSONDecoder().decode(ContextHeader.self,from:pack)
-                try pack.write(to:contextFile(header.name),options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
-                songContextPacks[header.name]=pack
-                researchStatus=header.name+" is ready for your next drive."
+                try storeSongNotes(pack)
                 return
             }
             guard data.count <= 160_000 else { throw RadioError("Choose a full drive export or a cue pack under 160 KB.") }

@@ -278,6 +278,7 @@ private struct PlacesScreen: View {
     @State private var addPin = false
     @State private var file = false
     @State private var research = false
+    @State private var resumeChat:ChatTripRequest?
     var body: some View {
         List {
             Section("My song pins") {
@@ -291,6 +292,9 @@ private struct PlacesScreen: View {
             }
             Section("Trip research") {
                 Button { file = true } label:{ Label("Import trip file",systemImage:"square.and.arrow.down") }
+                if let request=station.pendingChat {
+                    Button("Resume my AI chat research") { resumeChat=request }.disabled(station.driving || station.starting)
+                }
                 if station.companion.paired {
                     Button { research = true } label:{ Label("Research a drive on my PC",systemImage:"desktopcomputer") }.disabled(station.researchBusy || station.driving || station.starting)
                 }
@@ -310,6 +314,7 @@ private struct PlacesScreen: View {
         }.navigationTitle("Places")
         .sheet(isPresented:$addPin) { PinEditor() }
         .sheet(isPresented:$research) { ResearchEditor() }
+        .sheet(item:$resumeChat) { request in ChatTripEditor(request:request) { resumeChat=nil } }
         .fileImporter(isPresented:$file,allowedContentTypes:[.json]) { result in
             do { station.importPack(try result.get()) } catch { station.notice = error.localizedDescription }
         }

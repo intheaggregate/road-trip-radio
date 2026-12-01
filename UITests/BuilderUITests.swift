@@ -20,4 +20,21 @@ final class BuilderUITests: XCTestCase {
         app.buttons["Choose starting point"].tap()
         XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout:6))
     }
+
+    func testPlannerOffersPersonalChatAndPoeBeforeConnectingSpotify() {
+        let app=XCUIApplication()
+        app.launch()
+        app.buttons["Create a soundtrack"].tap()
+        let research=app.buttons["Research with my AI chat"]
+        if !research.isHittable { app.swipeUp() }
+        XCTAssertTrue(research.exists)
+        let connect=app.buttons["Connect an AI account for automatic picks"]
+        if !connect.isHittable { app.swipeUp() }
+        connect.tap()
+        let poe=app.segmentedControls.buttons["Poe"]
+        XCTAssertTrue(poe.waitForExistence(timeout:6))
+        poe.tap()
+        XCTAssertTrue(app.secureTextFields["Poe account key"].exists)
+        XCTAssertFalse(app.buttons["Connect Poe"].isEnabled)
+    }
 }

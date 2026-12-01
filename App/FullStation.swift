@@ -66,11 +66,9 @@ enum FullStation {
         } catch { return [] }
     }
 
-    static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
-                      energy: Energy, taste: String, avoided: Set<String>, date: Date,
-                      contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
+    private static func routeGeometry(_ mapped:BuilderRoute,from:String,to:String,slots:[SoundtrackSlot]) throws -> Row {
         let road=mapped.road
-        guard let first=road.points.first, let last=road.points.last, let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else {
+        guard let first=road.points.first, let last=road.points.last else {
             throw RadioError("The map or the bundled station scorer is unavailable.")
         }
         func location(_ id:String,_ name:String,_ p:Point)->Row { ["id":id,"name":name,"lat":p.latitude,"lon":p.longitude] }
@@ -83,6 +81,20 @@ enum FullStation {
             var via=location("via",slot.label.replacingOccurrences(of:"Passing ",with:""),p)
             via["km"]=road.projection(p).along/1000;return via
         }
+        return geometry
+    }
+    static func chatRequest(_ mapped:BuilderRoute,from:String,to:String) async throws -> ChatTripRequest {
+        guard let engine=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
+        let date=Date(),conditions=await forecast(mapped.road,departure:date)
+        let geometry=try routeGeometry(mapped,from:from,to:to,slots:mapped.slots)
+        let data=try JSONSerialization.data(withJSONObject:["road":geometry,"conditions":conditions,"departureMs":date.timeIntervalSince1970*1000])
+        return try await Task.detached(priority:.userInitiated){try StationScorer.chatRequest(data,engineURL:engine)}.value
+    }
+    static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
+                      energy: Energy, taste: String, avoided: Set<String>, date: Date,
+                      contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
+        let road=mapped.road,geometry=try routeGeometry(mapped,from:from,to:to,slots:slots)
+        guard let a=geometry["from"] as? Row,let b=geometry["to"] as? Row,let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
         var songs=[Row](), seen=Set<String>()
         for f in favorites.sorted(by:{ $0.affinity > $1.affinity }) {
             let s=f.song

@@ -2,6 +2,37 @@ import XCTest
 @testable import RadioEngine
 
 final class FullStationTests: XCTestCase {
+    func testAccountChatConvertsPublicRouteTargetsIntoUsableNotes() throws {
+        let engine=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/StationScore.js")
+        let a:[String:Any]=["id":"a","name":"Lausanne","lat":46.5197,"lon":6.6323]
+        let b:[String:Any]=["id":"b","name":"Montreux","lat":46.4312,"lon":6.9107]
+        let road:[String:Any]=["from":a,"to":b,"durationMin":36,"distanceKm":30,"points":[[46.5197,6.6323],[46.4764,6.8351],[46.4312,6.9107]]]
+        let input:[String:Any]=["road":road,"conditions":[],"departureMs":1780401600000,"favorite":"Private song"]
+        let request=try StationScorer.chatRequest(JSONSerialization.data(withJSONObject:input),engineURL:engine)
+        XCTAssertTrue(request.prompt.contains("Montreux"))
+        XCTAssertFalse(request.prompt.contains("Private song"))
+        XCTAssertFalse(request.prompt.contains("46.5197"))
+        XCTAssertTrue(request.accounts.contains { $0.id=="claude" && $0.url?.scheme=="https" })
+        let reply=#"{"format":"road-trip-radio-song-context","version":1,"name":"Music for this trip","facts":[{"title":"A song","artist":"Musician","target":"anywhere","relation":"theme","reason":"A quiet setting.","source":"https://example.org/song","tags":["folk"],"moods":[]}],"sequences":[]}"#
+        let notes=try StationScorer.chatReply("```json\n"+reply+"\n```",request:request,engineURL:engine)
+        XCTAssertEqual(try JSONDecoder().decode(ChatTripNotes.self,from:notes).facts.first?.title,"A song")
+        XCTAssertThrowsError(try StationScorer.chatReply("No sources",request:request,engineURL:engine))
+    }
+    func testPoeAccountUsesChosenModelAndKeepsKeyOutOfSongContent() throws {
+        let account=try PoeAccount(key:"test-key-12345",model:"Chosen-Model")
+        XCTAssertEqual(account.balanceRequest().url?.absoluteString,"https://api.poe.com/usage/current_balance")
+        let request=try account.songRequest(instructions:"Select music",input:"Evening",live:true)
+        XCTAssertEqual(request.url?.absoluteString,"https://api.poe.com/v1/chat/completions")
+        XCTAssertEqual(request.value(forHTTPHeaderField:"Authorization"),"Bearer test-key-12345")
+        let data=try XCTUnwrap(request.httpBody)
+        XCTAssertFalse(String(decoding:data,as:UTF8.self).contains(account.key))
+        let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any]
+        XCTAssertEqual(obj?["model"] as? String,"Chosen-Model")
+        let good:[String:Any]=["choices":[["finish_reason":"stop","message":["content":"```json\n{}\n```"]]]]
+        XCTAssertEqual(try PoeAccount.text(good),"{}")
+        XCTAssertThrowsError(try PoeAccount.text(["choices":[["finish_reason":"length","message":["content":"{}"]]]]))
+        XCTAssertThrowsError(try PoeAccount(key:"bad\nkey-123",model:"Model"))
+    }
     func testWholeLibraryUsesAllPagesAndCountsUnavailableRows() async throws {
         var calls=[Int](),records=[Int]()
         try await LibraryPages.read(from:0) { offset in

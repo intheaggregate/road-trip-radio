@@ -51,7 +51,7 @@ import SwiftUI
                         .disabled(!parked || !changeable || !validFeedback || !cloud.canGenerateSoundtrack)
                 }
             } header: { Text("Change the music") } footer: {
-                Text("Each request uses your ChatGPT plan and shares this chapter’s name, your feedback, and any taste you include. A retry can exclude earlier suggestions from this edit.")
+                Text("Each request uses your "+cloud.provider.rawValue+" account and shares this chapter’s name, your feedback, and any taste you include. A retry can exclude earlier suggestions from this edit.")
             }
             if !cloud.canGenerateSoundtrack && !cloud.generatingSoundtrack {
                 CloudRadioSettings(cloud:cloud)

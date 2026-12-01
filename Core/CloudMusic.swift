@@ -1,5 +1,55 @@
 import Foundation
 
+enum RadioAI: String, Codable, CaseIterable {
+    case chatGPT = "ChatGPT"
+    case poe = "Poe"
+}
+
+struct PoeAccount: Codable, Equatable {
+    let key: String
+    let model: String
+
+    init(key: String, model: String) throws {
+        let key = key.trimmingCharacters(in:.whitespacesAndNewlines)
+        let model = model.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard (8...512).contains(key.utf8.count), key.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw RadioError("Enter the full key from your Poe account.")
+        }
+        guard !model.isEmpty, model.utf8.count <= 160, model.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw RadioError("Enter a Poe model name.")
+        }
+        self.key=key; self.model=model
+    }
+    func balanceRequest() -> URLRequest {
+        var request=URLRequest(url:URL(string:"https://api.poe.com/usage/current_balance")!,timeoutInterval:20)
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        return request
+    }
+    func songRequest(instructions:String,input:String,live:Bool) throws -> URLRequest {
+        var request=URLRequest(url:URL(string:"https://api.poe.com/v1/chat/completions")!,timeoutInterval:90)
+        request.httpMethod="POST"
+        request.setValue("Bearer "+key,forHTTPHeaderField:"Authorization")
+        request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+        request.httpBody=try JSONSerialization.data(withJSONObject:[
+            "model":model,"stream":false,"max_tokens":live ? 400 : 4000,
+            "messages":[["role":"system","content":instructions],["role":"user","content":input]]
+        ])
+        return request
+    }
+    static func text(_ object:[String:Any]) throws -> String {
+        guard let choice=(object["choices"] as? [[String:Any]])?.first,choice["finish_reason"] as? String == "stop",
+              let message=choice["message"] as? [String:Any],let content=message["content"] as? String else {
+            throw RadioError("Poe returned an incomplete song selection. Try a different model.")
+        }
+        let result=content.trimmingCharacters(in:.whitespacesAndNewlines)
+        if result.hasPrefix("```"),result.hasSuffix("```"),let newline=result.firstIndex(of:"\n") {
+            let body=result[result.index(after:newline)...].dropLast(3)
+            return String(body).trimmingCharacters(in:.whitespacesAndNewlines)
+        }
+        return result
+    }
+}
+
 struct CloudDriveScene: Encodable, Equatable {
     let town: String
     let weather: String
@@ -84,7 +134,7 @@ extension CloudTrack {
                   seen.insert(values.map { $0.lowercased() }).inserted else { return nil }
             return CloudTrack(title:values[0],artist:values[1])
         }
-        guard !valid.isEmpty else { throw RadioError("ChatGPT returned no usable recordings.") }
+        guard !valid.isEmpty else { throw RadioError("The model returned no usable recordings.") }
         return valid
     }
 }

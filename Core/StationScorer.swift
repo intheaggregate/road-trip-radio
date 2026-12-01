@@ -1,6 +1,22 @@
 import Foundation
 import JavaScriptCore
 
+struct ChatTripRequest: Codable, Identifiable {
+    struct Account: Codable, Identifiable {
+        let id: String, name: String
+        let url: URL?
+    }
+    let id=UUID()
+    let brief: String, prompt: String, accounts: [Account]
+    enum CodingKeys:String,CodingKey { case brief,prompt,accounts }
+}
+
+struct ChatTripNotes: Decodable {
+    struct Fact: Decodable { let artist:String, title:String, reason:String, source:URL }
+    struct Work: Decodable { let artist:String, work:String, reason:String, source:URL }
+    let name:String, facts:[Fact], sequences:[Work]
+}
+
 /// The same generic, offline song scorer runs on the iPhone and in the web studio.
 enum StationScorer {
     static func build(settings: Data, engineURL: URL) throws -> DriveProgram {
@@ -11,6 +27,14 @@ enum StationScorer {
     }
     static func validateContext(_ pack: Data, engineURL: URL) throws -> Data {
         try run("contextPack",settings:pack,engineURL:engineURL)
+    }
+    static func chatRequest(_ data:Data,engineURL:URL) throws -> ChatTripRequest {
+        try JSONDecoder().decode(ChatTripRequest.self,from:run("chatRequest",settings:data,engineURL:engineURL))
+    }
+    static func chatReply(_ reply:String,request:ChatTripRequest,engineURL:URL) throws -> Data {
+        guard reply.utf8.count <= 2_500_000 else { throw RadioError("Choose a reply under 2.5 MB.") }
+        let input=try JSONEncoder().encode(["reply":reply,"brief":request.brief])
+        return try run("chatReply",settings:input,engineURL:engineURL)
     }
     private static func run(_ method: String, settings: Data, engineURL: URL) throws -> Data {
         guard let json = String(data:settings,encoding:.utf8), let context = JSContext() else {
