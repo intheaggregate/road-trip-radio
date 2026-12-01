@@ -122,6 +122,13 @@ struct Song: Codable, Hashable, Identifiable {
     var seconds: Double
     var artwork: URL? = nil
     var spotifyArtistID: String? = nil
+    var spotifyArtistIDs: [String]? = nil
+    var albumId: String? = nil
+    var albumName: String? = nil
+    var albumType: String? = nil
+    var discNumber: Int? = nil
+    var trackNumber: Int? = nil
+    var totalTracks: Int? = nil
     var uri: String { "spotify:track:" + id }
     var link: URL { URL(string: "https://open.spotify.com/track/" + id)! }
 }
@@ -188,6 +195,24 @@ struct Favorite {
     var fromTopTracks = false
     var affinity = 0.0
     var artistGenres: [String] = []
+}
+
+/// Spotify's offset counts raw library entries, including unavailable recordings.
+enum LibraryPages {
+    static func read<T>(from initial: Int,
+                        fetch: (Int) async throws -> (rows: Int, songs: [T], more: Bool),
+                        receive: ([T],Int) -> Void) async throws {
+        var offset = initial
+        while true {
+            try Task.checkCancellation()
+            let page = try await fetch(offset)
+            try Task.checkCancellation()
+            guard page.rows > 0 || !page.more else { throw RadioError("Spotify returned an empty continuation. Refresh your music to retry.") }
+            offset += page.rows
+            receive(page.songs,offset)
+            if !page.more { return }
+        }
+    }
 }
 
 struct RoadSong {

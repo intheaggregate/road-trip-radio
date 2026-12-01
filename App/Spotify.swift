@@ -87,10 +87,15 @@ extension Song {
               (json["type"] as? String ?? "track") == "track",
               let id = json["id"] as? String, id.range(of: "^[A-Za-z0-9]{22}$", options: .regularExpression) != nil,
               let title = json["name"] as? String, let artist = (json["artists"] as? [Object])?.first?["name"] as? String else { return nil }
-        let images = (json["album"] as? Object)?["images"] as? [Object]
+        let album = json["album"] as? Object
+        let images = album?["images"] as? [Object]
+        let performerIDs = (json["artists"] as? [Object])?.compactMap { $0["id"] as? String }
         self.init(id: id, title: title, artist: artist, seconds: (json["duration_ms"] as? Double ?? 0) / 1000,
                   artwork: (images?.first?["url"] as? String).flatMap(URL.init(string:)),
-                  spotifyArtistID: (json["artists"] as? [Object])?.first?["id"] as? String)
+                  spotifyArtistID: performerIDs?.first, spotifyArtistIDs: performerIDs,
+                  albumId: album?["id"] as? String, albumName: album?["name"] as? String,
+                  albumType: album?["album_type"] as? String, discNumber:json["disc_number"] as? Int,
+                  trackNumber:json["track_number"] as? Int, totalTracks:album?["total_tracks"] as? Int)
     }
 }
 
@@ -101,6 +106,7 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var refreshTask: Task<Credentials, Error>?
     private var session: ASWebAuthenticationSession?
     private var generation = UUID()
+    private var incompleteRotations: [String:(offset:Int,songs:[Song],updated:Date)] = [:]
     var connected: Bool { credentials != nil }
     var canReadTop: Bool { credentials?.scope?.split(separator:" ").contains("user-top-read") == true }
 
@@ -132,6 +138,7 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         credentials = value
     }
     func disconnect() {
+        incompleteRotations.removeAll()
         generation = UUID(); session?.cancel(); session = nil; refreshTask?.cancel(); refreshTask = nil
         credentials = nil; try? Vault.save(nil, key: "spotify")
     }
@@ -299,23 +306,32 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         }
         return genres
     }
-    func rotation(_ id: String?) async throws -> [Song] {
+    func rotation(_ id: String?, receive: ([Song],Int) -> Void) async throws {
         let path = id.map { "playlists/" + $0 + "/items" } ?? "me/tracks"
-        func extract(_ page: Object) -> [Song] {
-            (page["items"] as? [Object] ?? []).compactMap { row in
-                (row["item"] as? Object ?? row["track"] as? Object).flatMap(Song.init(spotify:))
+        let session = generation, resume = incompleteRotations[path]
+        let fresh = resume.map { Date().timeIntervalSince($0.updated) < 1800 } ?? false
+        var offset = fresh ? resume!.offset : 0
+        var songs = fresh ? resume!.songs : []
+        if !songs.isEmpty { receive(songs,offset) }
+        do {
+            try await LibraryPages.read(from:offset) { position -> (rows:Int,songs:[Song],more:Bool) in
+                let page = try await self.call(path,query:["limit":"50","offset":String(position)])
+                guard session == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+                guard let rows = page["items"] as? [Object] else { throw RadioError("Spotify returned an unreadable library page.") }
+                let batch = rows.compactMap { row in
+                    (row["item"] as? Object ?? row["track"] as? Object).flatMap(Song.init(spotify:))
+                }
+                return (rows.count,batch,page["next"] is String)
+            } receive: { batch,position in
+                songs.append(contentsOf:batch); offset=position; receive(batch,position)
             }
-        }
-        let page = try await call(path,query:["limit":"50"])
-        var songs = extract(page)
-        let total = page["total"] as? Int ?? songs.count
-        if total > 50 {
-            let pages = (total - 1) / 50
-            for number in (1...pages).shuffled().prefix(3) {
-                let extra = try await call(path,query:["limit":"50","offset":String(number * 50)])
-                songs += extract(extra)
+            incompleteRotations[path] = nil
+        } catch {
+            if session == generation && !Task.isCancelled && offset > 0 {
+                incompleteRotations[path] = (offset,songs,Date())
             }
+            throw error
         }
-        return songs.shuffled()
     }
 }

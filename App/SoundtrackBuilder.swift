@@ -160,6 +160,8 @@ private enum BuilderSearch: String, Identifiable {
     }
     private var buildActions: some View {
         Section {
+            Button(station.connected ? "Build my full drive" : "Build a discovery drive") { fullStation(nil) }
+                .disabled(start == nil || finish == nil)
             if cloud.canGenerateSoundtrack {
                 Button("Generate soundtrack with ChatGPT") { mapRoute(generate:true) }
                     .disabled(start == nil || finish == nil)
@@ -189,6 +191,7 @@ private enum BuilderSearch: String, Identifiable {
     }
     private func chapterActions(_ route: BuilderRoute) -> some View {
         Section {
+            Button("Build the full drive with these song pins") { fullStation(route) }
             if cloud.canGenerateSoundtrack {
                 let open = slots.filter { $0.lockedTrack == nil && choices($0).isEmpty && $0.reference == nil }
                 if !open.isEmpty {
@@ -239,6 +242,26 @@ private enum BuilderSearch: String, Identifiable {
             else if slot.trigger == .approach { Text("Follows the mapped approach in this direction.") }
         }
     }
+    private func fullStation(_ ready: BuilderRoute?) {
+        guard let start, let finish else { return }
+        run("Mapping the full drive…") {
+            let mapped: BuilderRoute
+            if let ready { mapped = ready } else { mapped = try await BuilderRoute.make(from:start,via:via,to:finish) }
+            try Task.checkCancellation()
+            activity = "Reading your Spotify rotation…"
+            let library = await station.planningFavorites()
+            try Task.checkCancellation()
+            if station.connected && library.isEmpty { throw RadioError(station.libraryStatus.isEmpty ? "Choose music in your Spotify settings, then build the drive again." : station.libraryStatus) }
+            activity = "Choosing regional music, local songs and complete works…"
+            let selected = ready == nil ? station.applyRituals(to:mapped.slots) : slots
+            let program = try await FullStation.build(mapped,from:start.name ?? "Start",to:finish.name ?? "Destination",
+                slots:selected,pins:station.pins,favorites:library,energy:station.energy,taste:brief,
+                avoided:Set(station.avoidedSuggestions.map(\.key)),date:Date())
+            try Task.checkCancellation()
+            try station.storeProgram(program); dismiss()
+        }
+    }
+
     private func mapRoute(generate wantsDraft: Bool) {
         guard let start, let finish else { return }
         run("Mapping the drive…") {

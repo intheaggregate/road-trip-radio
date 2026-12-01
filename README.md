@@ -49,6 +49,12 @@ Choose a soundtrack in **Drive → Soundtrack**, or tap its preview and **Use th
 
 The phone can distinguish departing a city, arriving from outside it, entering a highway, and approaching a landmark from a specific direction. It measures time spent driving along a road for long-stretch cues. Starting the DJ while already on the highway skips the opening ritual. Start it before pulling away to include departure songs. The DJ lines each cue up with a natural track boundary. A bridge or skyline cue estimates where you will be when the current song ends. Visibility and Spotify’s existing queue can shift that moment.
 
+## Full-drive and group stations
+
+**Build my full drive** in the iPhone soundtrack builder scores the complete MapKit route using the same offline music catalog as the web studio. It checks broad regions separately from song settings and studios, preserves credited album and movement order, and programs ordinary road music from the full paginated Spotify rotation. Forecast samples use Open-Meteo. The group studio in the Drive tab lets passengers vote or contribute, and the host can publish a taste pass. Import a group drive from Files to play its exact schedule on the phone.
+
+Town locations use [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Regional boundaries use public-domain [Natural Earth](https://www.naturalearthdata.com/) maps. Region, artist and song relationships include public-domain [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) statements and source-attributed music facts in the bundled catalog.
+
 ## Optional live picks with ChatGPT
 
 In **Settings**, select **Continue with ChatGPT**, approve plan usage, and enable live picks for drives. The iPhone contacts OpenAI directly over Wi-Fi or cellular using your eligible ChatGPT plan. Your PC can be off. The phone sends the approximate town, weather, energy and, where enabled, the regional musical style. Spotify account information and exact GPS coordinates stay on the phone during this request. Spotify receives track searches and playback commands separately. [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart)

@@ -112,6 +112,9 @@ private struct DriveScreen: View {
                     } label: {
                         Label("Create a soundtrack",systemImage:"music.note.list")
                     }.disabled(station.driving || station.starting).accessibilityIdentifier("Create a soundtrack")
+                    Link(destination:URL(string:"https://road-trip-radio-mixtapes.statelyrobin5.chatgpt.site/")!) {
+                        Label("Open the trip studio for group listening",systemImage:"person.2")
+                    }
                     if !station.drivePrograms.isEmpty {
                         Picker("Route soundtrack",selection:Binding(get:{ station.selectedDriveProgram?.name ?? "" },set:{ station.selectProgram($0.isEmpty ? nil : $0) })) {
                             Text("Everyday station").tag("")

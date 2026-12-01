@@ -13,6 +13,14 @@ struct WebDriveSchedule: Codable {
         var spotifyId: String? = nil
         var durationMs: Double? = nil
         var targetMin: Double? = nil
+        var scope: String? = nil
+        var regionId: String? = nil
+        var regionStartKm: Double? = nil
+        var regionEndKm: Double? = nil
+        var sequenceId: String? = nil
+        var sequenceIndex: Int? = nil
+        var sequenceCount: Int? = nil
+        var work: String? = nil
         var cue: CueTrack { CueTrack(title:title,artist:artist,spotifyTrackID:spotifyId) }
     }
     let id: UUID
@@ -96,9 +104,23 @@ struct ScheduledDrive {
         let pace = min(50,max(2,speed>=2 ? speed : schedule.distanceKm*1000/(schedule.durationMin*60)))
         let projected = km + max(0,remaining)*pace/1000
         let tolerance = max(0.35,pace*35/1000)
+        let previous = used.max()
+        let continuation: Int? = previous.flatMap { i -> Int? in
+            let next = i+1
+            guard schedule.tracks.indices.contains(next),
+                  let work = schedule.tracks[i].sequenceId, work == schedule.tracks[next].sequenceId,
+                  let part = schedule.tracks[i].sequenceIndex, schedule.tracks[next].sequenceIndex == part+1 else { return nil }
+            return next
+        }
         var pins: [Int] = [], places: [Int] = [], normal: [Int] = []
         for (i,track) in schedule.tracks.enumerated() where !used.contains(i) {
             let due = track.atKm, until = due-km
+            if i == continuation || (track.sequenceIndex ?? 1) > 1 { continue }
+            if track.scope == "region", let start = track.regionStartKm, let end = track.regionEndKm,
+               start.isFinite, end.isFinite, start <= due, due <= end {
+                if km <= end && projected >= start && due <= projected + tolerance { places.append(i) }
+                continue
+            }
             if track.pinned == true || track.placeCue == true {
                 if until >= -tolerance && due <= projected + (lookAhead ? max(6,pace*240/1000) : tolerance) {
                     if track.pinned == true { pins.append(i) } else { places.append(i) }
@@ -107,7 +129,7 @@ struct ScheduledDrive {
                 normal.append(i)
             }
         }
-        return Array(pins.prefix(4)) + Array(places.prefix(3)) + Array(normal.prefix(5))
+        return Array(pins.prefix(4)) + [continuation].compactMap { $0 } + Array(places.prefix(3)) + Array(normal.prefix(5))
     }
     func key(_ index: Int) -> String { "scheduled|\(schedule.id.uuidString)|\(index)" }
     mutating func record(_ pick: Pick) {

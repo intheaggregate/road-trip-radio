@@ -364,8 +364,10 @@ final class Station: ObservableObject {
                 if Task.isCancelled { return }
                 if rateLimited { break }
                 do {
-                    let tracks = try await spotify.rotation(id)
-                    next += tracks.filter { energy != .automatic || !top.contains($0.id) }.map { Favorite(song:$0,energy:energy,fromTopTracks:top.contains($0.id)) }
+                    try await spotify.rotation(id) { tracks, count in
+                        next += tracks.filter { energy != .automatic || !top.contains($0.id) }.map { Favorite(song:$0,energy:energy,fromTopTracks:top.contains($0.id)) }
+                        self.libraryStatus = "Reading " + name + " · " + String(count) + " entries"
+                    }
                 } catch {
                     problems.append(name + " · " + error.localizedDescription)
                     rateLimited = (error as? ServiceError)?.status == 429

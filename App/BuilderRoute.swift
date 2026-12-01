@@ -7,6 +7,8 @@ struct BuilderRoute {
     let road: Road
     let line: MKPolyline
     let slots: [SoundtrackSlot]
+    var stationSegments: [[String:Any]] = []
+    var stationTimeProfile: [[String:Double]] = []
 
     private struct NamedCrossing {
         let name: String
@@ -65,6 +67,7 @@ struct BuilderRoute {
         var roads = [(end: Double, name: String)]()
         var crossings: [NamedCrossing] = []
         var distance = 0.0, duration = 0.0
+        var segments = [[String:Any]](), timeProfile = [["km":0.0,"min":0.0]]
         let stops = [start] + [via].compactMap { $0 } + [finish]
         for (from, to) in zip(stops,stops.dropFirst()) {
             try Task.checkCancellation()
@@ -82,10 +85,22 @@ struct BuilderRoute {
             var path = Swift.stride(from:0,to:leg.polyline.pointCount,by:stride).map { Point(raw[$0].coordinate) }
             let end = Point(raw[leg.polyline.pointCount-1].coordinate)
             if path.last != end { path.append(end) }
-            distance += Road(points:path,duration:0).length
+            let legLength = Road(points:path,duration:0).length
+            let stepDistance = leg.steps.reduce(0.0) { $0 + max(0,$1.distance) }
+            var covered = 0.0
+            for step in leg.steps where step.distance > 0 && stepDistance > 0 {
+                let first = distance + covered
+                covered += legLength * step.distance / stepDistance
+                let roadText = step.instructions
+                let freeway = roadText.range(of:#"(?i)\b(interstate|freeway|motorway|turnpike|expressway|autobahn|autoroute|I[- ]\d+|M\d+)\b"#,options:.regularExpression) != nil
+                let kind = freeway ? "motorway" : roadText.range(of:#"(?i)\b(highway|US[- ]\d+|A\d+)\b"#,options:.regularExpression) != nil ? "highway" : "road"
+                segments.append(["startKm":first/1000,"endKm":(distance+covered)/1000,"kind":kind,"name":String(roadText.prefix(120))])
+            }
+            distance += legLength
             roads.append((distance,leg.name))
             crossings += namedCrossings(leg.steps)
             duration += leg.expectedTravelTime
+            timeProfile.append(["km":distance/1000,"min":duration/60])
             if points.last == path.first { points.append(contentsOf:path.dropFirst()) } else { points += path }
         }
         let road = Road(points:points,duration:duration)
@@ -133,7 +148,8 @@ struct BuilderRoute {
         }
         slots.append(SoundtrackSlot(id:"arrival",label:"Arriving in \(to)",trigger:.arrival,path:[end],radius:cityRadius))
         let coordinates = points.map(\.coordinate)
-        return BuilderRoute(name:name,road:road,line:MKPolyline(coordinates:coordinates,count:coordinates.count),slots:slots)
+        return BuilderRoute(name:name,road:road,line:MKPolyline(coordinates:coordinates,count:coordinates.count),slots:slots,
+                            stationSegments:segments,stationTimeProfile:timeProfile)
     }
 
     func landmark(_ point: Point, name: String) -> SoundtrackSlot {
