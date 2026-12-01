@@ -256,7 +256,7 @@ private enum BuilderSearch: String, Identifiable {
             let selected = ready == nil ? station.applyRituals(to:mapped.slots) : slots
             let program = try await FullStation.build(mapped,from:start.name ?? "Start",to:finish.name ?? "Destination",
                 slots:selected,pins:station.pins,favorites:library,energy:station.energy,taste:brief,
-                avoided:Set(station.avoidedSuggestions.map(\.key)),date:Date())
+                avoided:Set(station.avoidedSuggestions.map(\.key)),date:Date(),loadAlbum:station.spotify.sequenceAlbumTracks)
             try Task.checkCancellation()
             try station.storeProgram(program); dismiss()
         }

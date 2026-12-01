@@ -107,6 +107,7 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
     private var generation = UUID()
     private var incompleteRotations: [String:(offset:Int,songs:[Song],updated:Date)] = [:]
+    private var sequenceReleases: [String:[Song]] = [:]
     var connected: Bool { credentials != nil }
     var canReadTop: Bool { credentials?.scope?.split(separator:" ").contains("user-top-read") == true }
 
@@ -139,6 +140,7 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
     }
     func disconnect() {
         incompleteRotations.removeAll()
+        sequenceReleases.removeAll()
         generation = UUID(); session?.cancel(); session = nil; refreshTask?.cancel(); refreshTask = nil
         credentials = nil; try? Vault.save(nil, key: "spotify")
     }
@@ -333,5 +335,19 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
             }
             throw error
         }
+    }
+    func sequenceAlbumTracks(_ id: String) async throws -> [Song] {
+        if let cached=sequenceReleases[id] { return cached }
+        guard CueTrack.validID(id) else { throw RadioError("Invalid album ID.") }
+        let session=generation
+        var songs=[Song]()
+        try await LibraryPages.read(from:0) { position -> (rows:Int,songs:[Song],more:Bool) in
+            let page=try await self.call("albums/"+id+"/tracks",query:["limit":"50","offset":String(position)])
+            guard session==generation else { throw CancellationError() }
+            guard let items=page["items"] as? [Object] else { throw RadioError("Spotify did not return the track list.") }
+            return (items.count,items.compactMap(Song.init(spotify:)),page["next"] is String)
+        } receive: { batch,_ in songs.append(contentsOf:batch) }
+        sequenceReleases[id]=songs
+        return songs
     }
 }

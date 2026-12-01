@@ -30,6 +30,16 @@ final class FullStationTests: XCTestCase {
         XCTAssertTrue(tracks.contains { $0.title.hasPrefix("Road song") })
         XCTAssertTrue(tracks.contains { $0.title=="Smoke on the Water" })
     }
+    func testOnlyRelatedIncompleteReleasesGetSpotifyLookups() throws {
+        let resource=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/StationScore.js")
+        let id=String(repeating:"A",count:22), unrelated=String(repeating:"B",count:22)
+        let part:[String:Any]=["title":"Symphony No. 7: II. Allegretto","artist":"Orchestra","albumName":"Live performance",
+            "albumId":id,"spotifyId":String(repeating:"T",count:22),"totalTracks":4]
+        let standalone:[String:Any]=["title":"Evening","artist":"Ensemble","albumName":"My album","albumId":unrelated,"totalTracks":9]
+        let input=try JSONSerialization.data(withJSONObject:[part,standalone])
+        XCTAssertEqual(try StationScorer.sequenceAlbums(tracks:input,engineURL:resource),[id])
+    }
     func testRegionalCuesAndStartedWorksSurviveChangingRoadPace() throws {
         func track(_ name:String,_ km:Double)->WebDriveSchedule.Track {
             WebDriveSchedule.Track(title:name,artist:"Test",chapter:"Road",atKm:km,atMin:km)

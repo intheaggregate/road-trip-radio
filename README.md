@@ -51,7 +51,7 @@ The phone can distinguish departing a city, arriving from outside it, entering a
 
 ## Full-drive and group stations
 
-**Build my full drive** in the iPhone soundtrack builder scores the complete MapKit route using the same offline music catalog as the web studio. It checks broad regions separately from song settings and studios, preserves credited album and movement order, and programs ordinary road music from the full paginated Spotify rotation. Forecast samples use Open-Meteo. The group studio in the Drive tab lets passengers vote or contribute, and the host can publish a taste pass. Import a group drive from Files to play its exact schedule on the phone.
+**Build my full drive** in the iPhone soundtrack builder scores the complete MapKit route using the same offline music catalog as the web studio. It finds regional artists and songs tied to particular places, and chooses ordinary road music from your full Spotify rotation. For a saved movement or song in a documented sequence, the phone can look up the other tracks from that release and play the work in order when it fits. Forecast samples use Open-Meteo. The group studio in the Drive tab lets passengers vote or contribute, and the host can publish a taste pass. Import a group drive from Files to play its exact schedule on the phone.
 
 Town locations use [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Regional boundaries use public-domain [Natural Earth](https://www.naturalearthdata.com/) maps. Region, artist and song relationships include public-domain [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) statements and source-attributed music facts in the bundled catalog.
 

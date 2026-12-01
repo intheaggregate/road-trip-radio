@@ -20,6 +20,7 @@ var TripStation = (() => {
   // social-radio/scripts/native-station.mjs
   var native_station_exports = {};
   __export(native_station_exports, {
+    albums: () => albums,
     build: () => build
   });
 
@@ -33201,7 +33202,17 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
             formation ? "This act formed in " + localName + "." : "This performer was born in " + localName + "."
           );
           const t = byArtist.get(spotifyArtistId)[0];
-          rows.push({ ...credit, originId, artistReason: credit.reason, title: t.title, artist: t.artist, spotifyId: t.spotifyId, spotifyArtistId, durationMs: t.durationMs });
+          rows.push({
+            ...credit,
+            originId,
+            artistReason: credit.reason,
+            title: t.title,
+            artist: t.artist,
+            spotifyId: t.spotifyId,
+            spotifyArtistId,
+            artistCatalog: t.source === "artist-catalog",
+            durationMs: t.durationMs
+          });
         }
       }
     }
@@ -33757,6 +33768,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         const town = townById.get(geo)[1], formation = prop === "740";
         for (const track of songs.values()) pool.push({
           ...track,
+          artistCatalog: track.source === "artist-catalog",
           originId: geo,
           regionId: region.id,
           relation: formation ? "regional-formation" : "regional-birthplace",
@@ -33772,6 +33784,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       const choices = new Map([[songKey(s), s], ...tracks]);
       for (const t of choices.values()) if (!isSpecificSong(t)) pool.push({
         ...t,
+        artistCatalog: t.source === "artist-catalog",
         regionId: s.regionId,
         source: s.source,
         reason: s.reason,
@@ -34312,9 +34325,8 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
     if (Number.isFinite(track.durationMs) && track.durationMs >= 2e4 && track.durationMs <= 36e5) copy.durationMs = track.durationMs;
     return copy;
   }
-  function collectAnchors(from, to, road, chapters, rituals, warnings, library2, discoveries, words, places3, profile, semanticPacks, weights, observe) {
+  function collectAnchors(from, to, road, chapters, rituals, warnings, library2, discoveries, words, places3, profile, semanticPacks, weights, observe, playableOnly = false) {
     const pins = [], options = [];
-    const guestFeatured = road.source === "Featured road atlas" && !library2.person.size && !discoveries?.length;
     const byKm = (km) => chapters.find((c) => c.endKm > km) || chapters.at(-1);
     for (const [i, r] of rituals.entries()) {
       if (!r || !field2(r.title, 180) || !field2(r.artist, 160)) continue;
@@ -34346,7 +34358,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (!track || !Number.isFinite(place.km) || place.km < 0 || place.km > road.distanceKm || !field2(track.title, 180) || !field2(track.artist, 175) || !field2(place.name, 150)) return;
       const atMin = minAt(road, place.km), chapter = byKm(place.km), key3 = songKey2(track);
       const own = matchingRecording(track, library2), sound = own || editorialByKey.get(key3);
-      if (guestFeatured && (!(track.spotifyId || recordingURL(track)) || !(track.durationMs || recordingDurationMs(track)))) return;
+      if (playableOnly && (!(own?.spotifyId || track.spotifyId || recordingURL(track)) || !(own?.durationMs || track.durationMs || recordingDurationMs(track)))) return;
       const tags = unique2([...sound?.tags || [], ...Array.isArray(track.tags) ? track.tags : [], ...artistSounds.get(fold(track.artist)) || []]);
       const musician = fold(track.artist);
       const excludedByTaste = excluded(musician, tags, words);
@@ -34361,12 +34373,13 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       const tasteFit = tags.length ? 3 * tags.reduce((sum, t) => sum + (library2.tasteTags.get(t) || 0), 0) / tags.length : 0;
       const requestFit = tags.some((t) => words.positive.has(t)) || words.positive.has(musician) ? 5 : 0;
       const duration = (own?.durationMs || sound?.durationMs || track.durationMs || recordingDurationMs(track) || 24e4) / 6e4;
-      const score = evidenceScore(relation) * (0.7 + weights.places * 6e-3) + nearby + localAffinity(track, library2) + tasteFit + vibeFit + requestFit + bonus;
+      const artistCatalog = track.artistCatalog || track.source === "artist-catalog";
+      const score = evidenceScore(relation) * (0.7 + weights.places * 6e-3) + nearby + localAffinity(track, library2) + tasteFit + vibeFit + requestFit + bonus + (artistCatalog ? 9 * (0.5 + weights.favorites / 100) : 0);
       const gap = Math.min(relation === "title-match" ? 24 : 14, Math.max(6, road.durationMin / 9)) * (1.6 - weights.places * 0.012);
       if (weights.places < 35 && score < 22 + (35 - weights.places) * 0.5) return;
       const label = place.cueLabel || place.name;
       const matchedTag = tags.find((t) => soundHints[chapter.vibe].has(t));
-      const selectionReason = own ? own.reason : library2.affinities.has(musician) ? "This artist also appears in your listening profile." : matchedTag ? "The " + matchedTag + " tag fits the " + vibes.find((v) => v.id === chapter.vibe).label.toLowerCase() + " stretch." : null;
+      const selectionReason = own ? own.reason : artistCatalog ? "Spotify catalog selection by one of your top artists." : library2.affinities.has(musician) ? "This artist also appears in your listening profile." : matchedTag ? "The " + matchedTag + " tag fits the " + vibes.find((v) => v.id === chapter.vibe).label.toLowerCase() + " stretch." : null;
       options.push({
         key: key3,
         track,
@@ -34444,13 +34457,15 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         artist: field2(d.artist, 175),
         reason: field2(d.reason, 500),
         source: d.source,
+        artistCatalog: d.artistCatalog === true,
         tags: Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === "string").slice(0, 24) : []
       };
       if (!track.title || !track.artist) return;
       if (/^[A-Za-z0-9]{22}$/.test(d.spotifyId || "")) track.spotifyId = d.spotifyId;
       if (/^[A-Za-z0-9]{22}$/.test(d.spotifyArtistId || "")) track.spotifyArtistId = d.spotifyArtistId;
       if (Number.isFinite(d.durationMs) && d.durationMs >= 2e4 && d.durationMs <= 36e5) track.durationMs = d.durationMs;
-      offer(track, place, relation, { researched: !curated });
+      const artistOrigin = ["born-in", "formed-in", "artist-origin"].includes(relation);
+      if (!artistOrigin || !isSpecificSong(track)) offer(track, place, relation, { researched: !curated });
       if (!["born-in", "formed-in", "artist-origin"].includes(relation) || !field2(d.artistReason, 500)) return;
       const corroborated = matchingRecording(track, library2);
       if (!track.spotifyArtistId && !corroborated) return;
@@ -34458,7 +34473,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (expandedArtists.has(identity)) return;
       expandedArtists.add(identity);
       for (const own of library2.byArtist.get(fold(track.artist)) || []) {
-        if (own.key === songKey2(track)) continue;
+        if (own.key === songKey2(track) || isSpecificSong(own)) continue;
         const identified = track.spotifyArtistId && own.spotifyArtistId ? track.spotifyArtistId === own.spotifyArtistId : corroborated;
         if (!identified) continue;
         offer({ ...own, reason: field2(d.artistReason, 500), source: d.source }, place, relation, { researched: !curated });
@@ -34553,7 +34568,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
     const direct = track.available;
     let score = 0;
     const artist = fold(track.artist);
-    if (track.sequenceTracks && (context.replacingSlot || playMinutes(track) > context.space || track.sequenceTracks.some((t) => context.reserved.has(t.key)))) return -Infinity;
+    if (track.sequenceTracks && (context.replacingSlot || playMinutes(track) > context.space || track.sequenceTracks.some((t) => context.reserved.has(t.key) || isSpecificSong(t) || context.specific?.has(songKey2(t))))) return -Infinity;
     if (context.playableOnly && (!track.available || !track.durationMs)) return -Infinity;
     if (context.constrainEnd && playMinutes(track) > context.space + 1e-8) return -Infinity;
     if (excluded(artist, tags, context.words)) return -Infinity;
@@ -34760,7 +34775,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   }
   var baseTiming = "Start times are estimates along the routed drive. Known recording lengths set the pace where available. Other songs use four-minute planning slots. A brief wait can align a landmark with the end of a whole song. Overlapping personal requests play in order. Stops, traffic and actual playback can shift a cue.";
   var prepared = /* @__PURE__ */ new WeakMap();
-  function buildDriveProgram({ from: inputFrom, to: inputTo, road, vibe = "auto", seed = 1, rituals = [], departureTime, weather = "", taste = "", conditions = [], profile, discoveries = [], semanticPacks = [], mix } = {}) {
+  function buildDriveProgram({ from: inputFrom, to: inputTo, road, vibe = "auto", seed = 1, rituals = [], departureTime, weather = "", taste = "", conditions = [], profile, discoveries = [], semanticPacks = [], mix, knownRecordingsOnly = false } = {}) {
     const from = cleanCity(inputFrom), to = cleanCity(inputTo);
     if (!road || !(road.distanceKm > 0) || !(road.durationMin > 0) || road.durationMin > 60 * 24 * 14 || !Number.isFinite(road.distanceKm) || !Array.isArray(road.points) || road.points.length < 2) throw new Error("Map a drivable route of up to two weeks first.");
     if (vibe !== "auto" && !moods.has(vibe)) throw new Error("Choose a supported mood or Automatic.");
@@ -34769,9 +34784,10 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
     const places3 = getRoutePlaces(road);
     const chapters = planRoadChapters({ from, to, road, vibe, departureMs, weather, conditions: Array.isArray(conditions) ? conditions : [], places: places3 });
     const library2 = prepareMusic(profile, semanticPacks), tracks = [];
-    const warnings = [], anchors = collectAnchors(from, to, road, chapters, Array.isArray(rituals) ? rituals : [], warnings, library2, discoveries, preferences(taste), places3, profile, semanticPacks, mixWeights(mix));
+    const playableOnly = knownRecordingsOnly === true || road.source === "Featured road atlas" && !library2.person.size && !discoveries?.length;
+    const warnings = [], anchors = collectAnchors(from, to, road, chapters, Array.isArray(rituals) ? rituals : [], warnings, library2, discoveries, preferences(taste), places3, profile, semanticPacks, mixWeights(mix), void 0, playableOnly);
     const tasteText = field2(taste, 500), ctx = stateFor(tasteText, [from.id, to.id, seed].join("|"), new Set(anchors.map((a) => songKey2(a.track))), mix);
-    ctx.playableOnly = road.source === "Featured road atlas" && !library2.person.size && !discoveries?.length;
+    ctx.playableOnly = playableOnly;
     ctx.specific = new Set(preciseSemanticAnchors(semanticPacks).map(songKey2));
     let min = 0, ix = 0, filler = 0, bridge = [];
     while (min < road.durationMin || ix < anchors.length) {
@@ -34846,13 +34862,64 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       repeatedCount,
       personalCount: tracks.filter((t) => t.tasteOrigin === "library").length
     };
+    if (playableOnly) program.knownRecordingsOnly = true;
     prepared.set(program, library2);
     return program;
   }
 
+  // social-radio/dist/sequence-albums.mjs
+  var fold2 = (v) => String(v || "").normalize("NFKC").trim().toLowerCase();
+  var groupKey = (t) => fold2(movement(t)?.work);
+  var idOK = (id) => typeof id === "string" && /^[a-zA-Z0-9]{22}$/.test(id);
+  function sequenceAlbumPlans(tracks, facts2, completed = /* @__PURE__ */ new Set()) {
+    const releases = /* @__PURE__ */ new Map(), plans = [];
+    for (const t of tracks) {
+      if (!idOK(t.albumId) || !t.title || !t.artist || !t.albumName || completed.has(t.albumId)) continue;
+      if (!releases.has(t.albumId)) releases.set(t.albumId, []);
+      releases.get(t.albumId).push(t);
+    }
+    for (const [id, rows] of releases) {
+      const saved = new Set(rows.map((t) => t.spotifyId).filter(Boolean));
+      if (rows[0].totalTracks && saved.size >= rows[0].totalTracks) continue;
+      const named = facts2.filter((f) => rows.some((t) => fold2(t.artist) === fold2(f.artist) && (fold2(t.albumName).includes(fold2(f.work)) || f.titles.some((v) => sequenceTitle(v) === sequenceTitle(t.title)))));
+      const movements = new Set(rows.map(groupKey).filter(Boolean));
+      if (named.length || movements.size) plans.push({ id, album: rows[0], named, movements, saved });
+    }
+    return plans;
+  }
+  function belongsToSequence(track, plan) {
+    if (plan.saved.has(track.spotifyId)) return false;
+    if (plan.movements.has(groupKey(track))) return true;
+    const title = sequenceTitle(track.title);
+    return plan.named.some((f) => fold2(f.artist) === fold2(track.artist) && f.titles.some((v) => sequenceTitle(v) === title));
+  }
+
   // social-radio/scripts/native-station.mjs
+  function albums(input) {
+    return JSON.stringify(sequenceAlbumPlans(JSON.parse(input), semanticSequences()).map((plan) => plan.id));
+  }
   function build(input) {
-    const settings = JSON.parse(input), program = buildDriveProgram(settings);
+    const settings = JSON.parse(input);
+    if (settings.albumRecordings && settings.profile) {
+      const extra = [];
+      for (const plan of sequenceAlbumPlans(settings.profile.tracks, semanticSequences())) {
+        const album = plan.album;
+        for (const track of settings.albumRecordings[plan.id] || []) {
+          if (track.discNumber > 0 && track.trackNumber > 0 && track.durationMs > 0 && belongsToSequence(track, plan)) {
+            extra.push({
+              ...track,
+              albumId: plan.id,
+              albumName: album.albumName,
+              albumType: album.albumType,
+              totalTracks: album.totalTracks,
+              sequenceOnly: true
+            });
+          }
+        }
+      }
+      settings.profile.sequenceTracks = extra;
+    }
+    const program = buildDriveProgram(settings);
     for (const track of program.tracks) {
       if (!track.spotifyId) {
         const match = /\/track\/([a-zA-Z0-9]{22})$/.exec(recordingURL(track) || "");

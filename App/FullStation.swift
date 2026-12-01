@@ -3,6 +3,33 @@ import Foundation
 enum FullStation {
     typealias Row = [String:Any]
 
+    private static func recording(_ song: Song) -> Row {
+        var row:Row=["title":song.title,"artist":song.artist,"spotifyId":song.id,"durationMs":Int(song.seconds*1000)]
+        row["spotifyArtistId"]=song.spotifyArtistID; row["spotifyArtistIds"]=song.spotifyArtistIDs
+        row["albumId"]=song.albumId; row["albumName"]=song.albumName; row["albumType"]=song.albumType
+        row["discNumber"]=song.discNumber; row["trackNumber"]=song.trackNumber; row["totalTracks"]=song.totalTracks
+        return row
+    }
+
+    private static func completeWorks(_ songs:[Row], engine: URL, avoided: Set<String>, loadAlbum:(String) async throws -> [Song]) async throws -> [String:[Row]] {
+        let input=try JSONSerialization.data(withJSONObject:songs)
+        let ids=try await Task.detached(priority:.userInitiated){
+            try StationScorer.sequenceAlbums(tracks:input,engineURL:engine)
+        }.value
+        var releases=[String:[Row]]()
+        for id in ids {
+            try Task.checkCancellation()
+            do {
+                let tracks=try await loadAlbum(id)
+                releases[id]=tracks.filter { !avoided.contains(CueTrack(title:$0.title,artist:$0.artist).key) }.map(recording)
+            }
+            catch is CancellationError { throw CancellationError() }
+            catch let error as ServiceError where error.status==404 || error.status==403 { continue }
+            catch { break }
+        }
+        return releases
+    }
+
     static func forecast(_ road: Road, departure: Date) async -> [Row] {
         let n = min(9,max(2,Int(ceil(road.duration/4800))+1))
         let samples = (0..<n).compactMap { i -> (Double,Point,Double)? in
@@ -40,7 +67,8 @@ enum FullStation {
     }
 
     static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
-                      energy: Energy, taste: String, avoided: Set<String>, date: Date) async throws -> DriveProgram {
+                      energy: Energy, taste: String, avoided: Set<String>, date: Date,
+                      loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
         let road=mapped.road
         guard let first=road.points.first, let last=road.points.last, let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else {
             throw RadioError("The map or the bundled station scorer is unavailable.")
@@ -59,11 +87,8 @@ enum FullStation {
         for f in favorites.sorted(by:{ $0.affinity > $1.affinity }) {
             let s=f.song
             guard !avoided.contains(CueTrack(title:s.title,artist:s.artist).key), seen.insert(s.id).inserted else { continue }
-            var t:Row=["title":s.title,"artist":s.artist,"weight":max(2,5+f.affinity),"genres":f.artistGenres,
-                       "spotifyId":s.id,"durationMs":Int(s.seconds*1000)]
-            t["spotifyArtistId"]=s.spotifyArtistID;t["spotifyArtistIds"]=s.spotifyArtistIDs
-            t["albumId"]=s.albumId;t["albumName"]=s.albumName;t["albumType"]=s.albumType
-            t["discNumber"]=s.discNumber;t["trackNumber"]=s.trackNumber;t["totalTracks"]=s.totalTracks
+            var t=recording(s)
+            t["weight"]=max(2,5+f.affinity); t["genres"]=f.artistGenres
             songs.append(t)
         }
         var rituals:[Row]=slots.compactMap { slot in
@@ -89,7 +114,10 @@ enum FullStation {
         let vibe = energy == .automatic ? "auto" : energy == .mellow ? "after-dark" : energy == .upbeat ? "second-wind" : "windows-down"
         var input:Row=["from":a,"to":b,"road":geometry,"conditions":conditions,"vibe":vibe,"taste":taste,
                        "rituals":rituals,"seed":Int.random(in:1...Int(Int32.max)),"departureTime":ISO8601DateFormatter().string(from:date)]
-        if !songs.isEmpty { input["profile"]=["tracks":songs] }
+        if !songs.isEmpty {
+            input["profile"]=["tracks":songs]
+            input["albumRecordings"]=try await completeWorks(songs,engine:url,avoided:avoided,loadAlbum:loadAlbum)
+        }
         let data=try JSONSerialization.data(withJSONObject:input)
         let result=try await Task.detached(priority:.userInitiated){try StationScorer.build(settings:data,engineURL:url)}.value
         try Task.checkCancellation()
