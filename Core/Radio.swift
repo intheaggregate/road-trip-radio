@@ -163,9 +163,21 @@ struct RadioError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+struct SpotifyRegistration: Decodable {
+    let clientId: String
+
+    var validID: String? {
+        guard clientId.utf8.count == 32, clientId.utf8.allSatisfy({
+            (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+        }) else { return nil }
+        return clientId
+    }
+}
+
 struct Favorite {
     let song: Song
     let energy: Energy
+    var fromTopTracks = false
 }
 
 struct RoadSong {
@@ -520,6 +532,7 @@ struct Mix {
     private(set) var used = Set<String>()
     private(set) var recent: [String] = []
     private(set) var familiarSinceDiscovery = 2
+    private var playCounts: [String: Int] = [:]
 
     mutating func heardProgramCues(current: String, remaining: Double, moments: [Moment]) {
         for moment in moments where moment.cuePriority != nil && moment.song.id == current &&
@@ -531,6 +544,7 @@ struct Mix {
     mutating func record(_ pick: Pick) {
         if let id = pick.momentID { used.insert(id) }
         familiarSinceDiscovery = pick.momentID == nil ? familiarSinceDiscovery + 1 : 0
+        playCounts[pick.song.id, default: 0] += 1
         if recent.last != pick.song.id { recent.append(pick.song.id) }
         if recent.count > 40 { recent.removeFirst() }
     }
@@ -575,7 +589,8 @@ struct Mix {
             return Pick(song:match.song,reason:reason,momentID:"energy|" + match.song.id)
         }
         func cost(_ item: Favorite) -> Double {
-            var score = 0.0
+            var score = Double(playCounts[item.song.id, default: 0]) * 260
+            if item.fromTopTracks { score -= 15 }
             if let index = recent.lastIndex(of: item.song.id) { score += 1500 + Double(index) * 12 }
             if item.energy != targetEnergy { score += item.energy == .automatic ? 80 : 190 }
             if let (_, eta) = aim {
@@ -589,6 +604,7 @@ struct Mix {
         guard let favorite = favorites.filter({ $0.song.id != current }).min(by: { cost($0) < cost($1) }) else { return nil }
         let reason: String
         if aim != nil { reason = "A favorite with time to finish before the next musical stop." }
+        else if favorite.fromTopTracks { reason = "One of your top tracks on Spotify." }
         else if favorite.energy == .automatic { reason = "From your familiar rotation." }
         else if context.requested != .automatic { reason = "From your \(targetEnergy.rawValue.lowercased()) rotation." }
         else if context.wet && favorite.energy == .mellow { reason = "A mellow favorite for the rain." }

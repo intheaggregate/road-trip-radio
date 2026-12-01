@@ -2,6 +2,30 @@ import XCTest
 @testable import RadioEngine
 
 final class RadioTests: XCTestCase {
+    func testSharedRegistrationAcceptsOnlyAPublicClientID() throws {
+        let publicID = "0a1b2c3d4e5f67890A1B2C3D4E5F6789"
+        let data = try JSONSerialization.data(withJSONObject:["clientId":publicID])
+        XCTAssertEqual(try JSONDecoder().decode(SpotifyRegistration.self,from:data).validID,publicID)
+        for invalid in ["", publicID + "\n", " " + publicID, String(repeating:"g",count:32)] {
+            XCTAssertNil(SpotifyRegistration(clientId:invalid).validID)
+        }
+    }
+
+    func testListeningFavoritesLeadAndLongDrivesReachBeyondTheRecentWindow() {
+        var mix = Mix()
+        let pool = (0..<85).map { Favorite(song:song("song-\($0)"),energy:.automatic,fromTopTracks:$0 < 45) }
+        var seen = Set<String>()
+        var current = "start"
+        for index in pool.indices {
+            let pick = mix.choose(context:context(),current:current,remaining:20,moments:[],favorites:pool)!
+            XCTAssertTrue(seen.insert(pick.song.id).inserted)
+            if index < 45 { XCTAssertEqual(pick.reason,"One of your top tracks on Spotify.") }
+            current = pick.song.id
+            mix.record(pick)
+        }
+        XCTAssertEqual(seen.count,85)
+    }
+
     let origin = Point(latitude:35,longitude:-90)
     func north(_ metres: Double) -> Point { Point(latitude:35 + metres / 111_195,longitude:-90) }
     func song(_ id: String, _ duration: Double = 200) -> Song { Song(id:id,title:id,artist:"Artist",seconds:duration) }

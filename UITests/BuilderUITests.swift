@@ -1,6 +1,15 @@
 import XCTest
 
 final class BuilderUITests: XCTestCase {
+    func testSpotifyLoginIsAvailableWithoutEnteringDeveloperDetails() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Log in with Spotify"].waitForExistence(timeout:12))
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.buttons["Log in with Spotify"].waitForExistence(timeout:6))
+        XCTAssertFalse(app.textFields["Spotify Client ID"].exists)
+    }
+
     func testOpenPlannerBeforeConnectingAnyAccounts() throws {
         let app = XCUIApplication()
         app.launch()

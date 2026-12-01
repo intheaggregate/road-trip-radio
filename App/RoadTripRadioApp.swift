@@ -74,13 +74,13 @@ private struct DriveScreen: View {
                     }
                     Button {
                         if station.driving { station.stop() }
-                        else if !station.connected { tab = 3 }
+                        else if !station.connected { Task { await station.connect() } }
                         else { Task { await station.start() } }
                     } label: {
-                        Label(station.driving ? "End drive" : (station.connected ? (station.starting ? "Starting…" : "Start drive") : "Connect Spotify"),
+                        Label(station.driving ? "End drive" : (station.connected ? (station.starting ? "Starting…" : "Start drive") : (station.busy ? "Connecting…" : "Log in with Spotify")),
                               systemImage:station.driving ? "stop.fill" : "play.fill")
                         .frame(maxWidth:.infinity).padding(.vertical,5)
-                    }.buttonStyle(.borderedProminent).tint(gold).foregroundStyle(darkPine).disabled(station.starting)
+                    }.buttonStyle(.borderedProminent).tint(gold).foregroundStyle(darkPine).disabled(station.starting || station.busy)
                 }.padding(22).background(darkPine,in:RoundedRectangle(cornerRadius:22))
                 VStack(alignment:.leading,spacing:10) {
                     HStack { Text("Route").font(editorial(26)); Spacer()
@@ -396,6 +396,7 @@ private struct RotationScreen: View {
     var body: some View {
         Form {
             Section {
+                Toggle("Top tracks",isOn:Binding(get:{station.includeTop},set:{station.includeTop = $0}))
                 Toggle("Liked Songs",isOn:Binding(get:{station.likes},set:{station.likes = $0}))
                 ForEach(station.lists) { list in
                     Picker(list.name,selection:Binding(get:{station.rotations.first { $0.id == list.id }?.energy.rawValue ?? "Off"},set:{station.setRotation(list,Energy(rawValue:$0))})) {
@@ -403,8 +404,8 @@ private struct RotationScreen: View {
                         ForEach(Energy.allCases) { Text($0 == .automatic ? "Any energy" : $0.rawValue).tag($0.rawValue) }
                     }
                 }
-                if station.connected { Button("Refresh playlists") { Task { await station.refreshChoices() } } }
-            } header: { Text("Familiar rotation") } footer: { Text("Give your playlists an energy to shape the mix as daylight, weather, and the drive change.") }
+                if station.connected { Button("Refresh my music") { station.reloadLibrary(); Task { await station.refreshChoices() } } }
+            } header: { Text("Your Spotify rotation") } footer: { Text("Top tracks include recent favorites and regular listens over the past year. You can also pick playlists for particular moods.") }
             if !station.libraryStatus.isEmpty { Text(station.libraryStatus).font(.footnote) }
         }.navigationTitle("Music")
         .task { if station.connected && station.lists.isEmpty { await station.refreshChoices() } }
@@ -412,7 +413,6 @@ private struct RotationScreen: View {
 }
 private struct SettingsScreen: View {
     @EnvironmentObject var station: Station
-    @State private var client = ""
     @State private var address = ""
     @State private var key = ""
     @State private var confirming = false
@@ -430,11 +430,8 @@ private struct SettingsScreen: View {
                     Link("Open Spotify",destination:URL(string:"https://open.spotify.com/")!)
                     Button("Disconnect Spotify",role:.destructive) { confirming = true }
                 } else {
-                    Link("Register a personal Spotify app",destination:URL(string:"https://developer.spotify.com/dashboard")!)
-                    Text("Register this callback in the Spotify dashboard and paste your Client ID below.").font(.footnote)
-                    Text(Spotify.callback).font(.system(.footnote,design:.monospaced)).textSelection(.enabled)
-                    TextField("Spotify Client ID",text:$client).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(station.busy ? "Connecting…" : "Connect Spotify") { Task { await station.connect(client.trimmingCharacters(in:.whitespacesAndNewlines)) } }.disabled(station.busy || client.isEmpty)
+                    Button(station.busy ? "Connecting…" : "Log in with Spotify") { Task { await station.connect() } }.disabled(station.busy)
+                    Text("Use your top tracks and saved music to program your drive.").font(.footnote)
                 }
             }
             CloudRadioSettings(cloud:station.cloud)

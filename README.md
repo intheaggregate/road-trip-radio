@@ -10,9 +10,14 @@ A personal iPhone DJ for Spotify Premium. Tap **Start drive** to follow your loc
 
 ## Connect Spotify
 
-1. Sign in to the Spotify developer dashboard with your Premium account, create a personal app, and select **Web API**. For the description, use “A personal road-trip soundtrack.” The repository URL works as the website. [Spotify dashboard](https://developer.spotify.com/dashboard)
-2. Register the exact redirect URI **roadtripradio://spotify-callback**. Save it, copy the **Client ID**, then open **Settings → Connect Spotify** in the iPhone app. The app uses PKCE and keeps the refresh token in the iPhone Keychain. A client secret is unnecessary. If testing an additional account, add it to the app's user allowlist. [Spotify mobile redirects](https://developer.spotify.com/blog/2025-02-12-increasing-the-security-requirements-for-integrating-with-spotify) · [Development mode](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
-3. Open Spotify on this iPhone and connect the phone to the car. In Road Trip Radio’s **Music** tab, choose Liked Songs or an owned or collaborative playlist. Optional Mellow, Cruising, and Upbeat labels give the DJ more to work with. Download your rotation in Spotify before a drive with patchy coverage. [Spotify offline listening](https://support.spotify.com/article/listen-offline/)
+1. Open Road Trip Radio and tap **Log in with Spotify**. Sign in with the Spotify account you listen on. Once Spotify approves, the app reads your top tracks across the past four weeks, six months, and year, along with your Liked Songs. It keeps your connection in the iPhone Keychain. [Spotify listening periods](https://developer.spotify.com/documentation/web-api/reference/get-users-top-artists-and-tracks)
+2. Open Spotify on the iPhone and connect it to the car. Under **Music**, you can refresh your music or add your own playlists. Spotify Premium supports the app’s playback controls. Download your rotation in Spotify before a drive with patchy coverage. [Spotify offline listening](https://support.spotify.com/article/listen-offline/)
+
+### Set up the station’s registration (owner)
+
+Create one Spotify app in the developer dashboard and select **Web API**. Register the iPhone redirect **roadtripradio://spotify-callback** and the web studio’s exact HTTPS callback. Set the public **Client ID** in `Resources/SpotifyApp.json` and publish that file on the service repository's main branch. The normal app build bundles this file. Already-installed builds with an empty registration read the official public copy the next time a listener taps **Log in with Spotify**. The document contains only the public Client ID. The native bundle identifier is **app.roadtripradio.personal**. [Spotify dashboard](https://developer.spotify.com/dashboard) · [Mobile redirects](https://developer.spotify.com/blog/2025-02-12-increasing-the-security-requirements-for-integrating-with-spotify)
+
+During a development preview, add invited listeners under **Users and Access** in the Spotify dashboard. Spotify allows five authenticated accounts on a new development-mode app and requires Premium on its owner's account. Wider sign-in requires extended quota approval from Spotify. [Development and extended quota](https://developer.spotify.com/documentation/web-api/concepts/quota-modes)
 
 ## First drive
 

@@ -8,6 +8,13 @@ xcodebuild -project RoadTripRadio.xcodeproj -scheme RoadTripRadio -configuration
 app="$out/device/Build/Products/Release-iphoneos/RoadTripRadio.app"
 xcrun lipo "$app/RoadTripRadio" -verify_arch arm64
 /usr/bin/plutil -lint "$app/Info.plist"
+python3 - "$app/SpotifyApp.json" <<'PY'
+import json, re, sys
+with open(sys.argv[1]) as stream:
+    registration = json.load(stream)
+assert set(registration) == {"clientId"}
+assert registration["clientId"] == "" or re.fullmatch(r"[0-9a-fA-F]{32}", registration["clientId"])
+PY
 ditto "$app" "$out/Payload/RoadTripRadio.app"
 (cd "$out" && /usr/bin/ditto -c -k --keepParent Payload RoadTripRadio.ipa)
 unzip -tq "$out/RoadTripRadio.ipa"

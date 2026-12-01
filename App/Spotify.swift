@@ -62,6 +62,7 @@ private struct Credentials: Codable {
     var refresh: String
     var expires: Date
     var client: String
+    var scope: String?
 }
 
 extension Device {
@@ -100,7 +101,26 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
     private var generation = UUID()
     var connected: Bool { credentials != nil }
-    var clientID: String { credentials?.client ?? "" }
+    var canReadTop: Bool { credentials?.scope?.split(separator:" ").contains("user-top-read") == true }
+
+    private func sharedClientID() async throws -> String {
+        if let file = Bundle.main.url(forResource:"SpotifyApp",withExtension:"json"),
+           let data = try? Data(contentsOf:file),
+           let id = (try? JSONDecoder().decode(SpotifyRegistration.self,from:data))?.validID {
+            return id
+        }
+        let source = URL(string:"https://raw.githubusercontent.com/intheaggregate/road-trip-radio/main/Resources/SpotifyApp.json")!
+        var request = URLRequest(url:source,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:10)
+        request.setValue("application/json",forHTTPHeaderField:"Accept")
+        let (data, response) = try await URLSession.shared.data(for:request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw RadioError("Couldn’t reach the station’s Spotify registration. Try logging in again in a moment.")
+        }
+        guard let id = (try? JSONDecoder().decode(SpotifyRegistration.self,from:data))?.validID else {
+            throw RadioError("Spotify login is waiting for the station owner to activate the shared registration.")
+        }
+        return id
+    }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -123,15 +143,16 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
     private func base64url(_ value: Data) -> String {
         value.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
-    func connect(client: String) async throws {
+    func connect() async throws {
         let attempt = generation
-        guard client.range(of: "^[0-9a-fA-F]{32}$", options: .regularExpression) != nil else { throw RadioError("Enter the 32-character Client ID from your Spotify developer app.") }
+        let client = try await sharedClientID()
+        guard attempt == generation else { throw CancellationError() }
         let verifier = try random(), state = try random()
         let challenge = base64url(Data(SHA256.hash(data: Data(verifier.utf8))))
         let url = try Network.url("https://accounts.spotify.com/authorize", [
             "client_id": client, "response_type": "code", "redirect_uri": Self.callback,
             "code_challenge_method": "S256", "code_challenge": challenge, "state": state,
-            "scope": "user-read-playback-state user-modify-playback-state user-library-read playlist-read-private playlist-read-collaborative"
+            "scope": "user-top-read user-read-playback-state user-modify-playback-state user-library-read playlist-read-private playlist-read-collaborative"
         ])
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
             let web = ASWebAuthenticationSession(url: url, callbackURLScheme: "roadtripradio") { url, error in
@@ -146,26 +167,38 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         let fields = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
         guard callback.host == "spotify-callback", fields.first(where: { $0.name == "state" })?.value == state,
               let code = fields.first(where: { $0.name == "code" })?.value else { throw RadioError("Spotify did not authorize the connection.") }
-        let value = try await Self.exchange(client: client, fields: ["grant_type":"authorization_code", "code":code, "redirect_uri":Self.callback, "code_verifier":verifier], previous: nil)
+        var value = try await Self.exchange(client:client, fields:["grant_type":"authorization_code", "code":code, "redirect_uri":Self.callback, "code_verifier":verifier], previous:nil)
+        // Spotify may complete OAuth for an account that cannot use a development-mode app.
+        var probe = URLRequest(url:try Network.url("https://api.spotify.com/v1/me/top/tracks",["limit":"1"]))
+        probe.setValue("Bearer " + value.access,forHTTPHeaderField:"Authorization")
+        do {
+            let page = try await Network.json(probe)
+            guard page["items"] is [Object] else { throw RadioError("Spotify couldn't read this account’s listening data. Please try logging in again.") }
+            if value.scope == nil { value.scope = "user-top-read" }
+        }
+        catch let error as ServiceError where error.status == 403 {
+            throw RadioError("Spotify hasn’t granted this account access to the station. For a private preview, the owner can add your Spotify account to the tester list.")
+        }
         guard attempt == generation else { throw CancellationError() }
         try install(value)
     }
-    private static func exchange(client: String, fields: [String:String], previous: String?) async throws -> Credentials {
+    private static func exchange(client: String, fields: [String:String], previous: Credentials?) async throws -> Credentials {
         var req = URLRequest(url: URL(string:"https://accounts.spotify.com/api/token")!)
         req.httpMethod = "POST"; req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField:"Content-Type")
         let all = fields.merging(["client_id":client]) { _, new in new }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn:"-._~"))
         req.httpBody = Data(all.map { key, value in key + "=" + (value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") }.joined(separator:"&").utf8)
         let json = try await Network.json(req)
-        guard let access = json["access_token"] as? String, let refresh = json["refresh_token"] as? String ?? previous else { throw RadioError("Spotify returned incomplete sign-in credentials.") }
-        return Credentials(access:access, refresh:refresh, expires:Date().addingTimeInterval(json["expires_in"] as? Double ?? 3600), client:client)
+        guard let access = json["access_token"] as? String, let refresh = json["refresh_token"] as? String ?? previous?.refresh else { throw RadioError("Spotify returned incomplete sign-in credentials.") }
+        return Credentials(access:access, refresh:refresh, expires:Date().addingTimeInterval(json["expires_in"] as? Double ?? 3600),
+                           client:client,scope:json["scope"] as? String ?? previous?.scope)
     }
     private func token(force: Bool = false) async throws -> String {
         guard let value = credentials else { throw RadioError("Connect Spotify in Settings.") }
         if !force && value.expires.timeIntervalSinceNow > 80 { return value.access }
         if let refreshTask { return try await refreshTask.value.access }
         let attempt = generation
-        let task = Task { try await Self.exchange(client:value.client, fields:["grant_type":"refresh_token","refresh_token":value.refresh], previous:value.refresh) }
+        let task = Task { try await Self.exchange(client:value.client, fields:["grant_type":"refresh_token","refresh_token":value.refresh], previous:value) }
         refreshTask = task
         defer { if attempt == generation { refreshTask = nil } }
         let updated = try await task.value
@@ -249,6 +282,11 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
             offset += rows.count
             if rows.isEmpty || !(page["next"] is String) { return result }
         }
+    }
+    func topTracks(period: String) async throws -> [Song] {
+        let page = try await call("me/top/tracks",query:["time_range":period,"limit":"50"])
+        guard let items = page["items"] as? [Object] else { throw RadioError("Spotify couldn’t read the top tracks for this account.") }
+        return items.compactMap(Song.init(spotify:))
     }
     func rotation(_ id: String?) async throws -> [Song] {
         let path = id.map { "playlists/" + $0 + "/items" } ?? "me/tracks"

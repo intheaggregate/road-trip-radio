@@ -14,6 +14,7 @@ private struct Preferences: Codable {
     var pins: [Pin] = []
     var rotations: [Rotation] = []
     var likes = true
+    var includeTop: Bool?
     var energy = Energy.automatic
     var device = ""
     var stories: [Story] = []
@@ -87,6 +88,7 @@ final class Station: ObservableObject {
     private var resolved: [String:Song] = [:]
     private var lookupAfter: [String:Date] = [:]
     private var favorites: [Favorite] = []
+    private var libraryRefreshed: Date?
     private var activeDevice = ""
     private var startTime = Date()
     private var marker = UUID()
@@ -137,11 +139,13 @@ final class Station: ObservableObject {
         cloud.onChange = { [weak self] in
             self?.liveTask?.cancel(); self?.liveTask = nil; self?.cloudSet = nil
         }
+        if connected { refreshLibraryIfNeeded() }
     }
     var pins: [Pin] { prefs.pins }
     var rotations: [Rotation] { prefs.rotations }
     var energy: Energy { get { prefs.energy } set { prefs.energy = newValue; save() } }
     var likes: Bool { get { prefs.likes } set { prefs.likes = newValue; save(); reloadLibrary() } }
+    var includeTop: Bool { get { prefs.includeTop ?? true } set { prefs.includeTop = newValue; save(); reloadLibrary() } }
     var device: String { get { prefs.device } set { prefs.device = newValue; save() } }
     var savedStories: [Story] { prefs.stories }
     var drivePrograms: [DriveProgram] {
@@ -279,36 +283,87 @@ final class Station: ObservableObject {
         if let energy { prefs.rotations.append(Rotation(id:list.id,name:list.name,energy:energy)) }
         save(); reloadLibrary()
     }
-    func connect(_ id: String) async {
+    func connect() async {
+        guard !busy, !connected else { return }
         busy = true; defer { busy = false }
-        do { try await spotify.connect(client:id); connected = true; await refreshChoices() }
+        do {
+            try await spotify.connect()
+            connected = true
+            reloadLibrary()
+            await refreshChoices()
+        }
         catch { notice = error.localizedDescription }
     }
     func disconnect() {
         stop(); spotify.disconnect(); connected = false
-        prefs.pins = []; prefs.rotations = []; prefs.device = ""; prefs.likes = true; save()
+        prefs.pins = []; prefs.rotations = []; prefs.device = ""; prefs.likes = true; prefs.includeTop = true; save()
+        libraryRefreshed = nil
         lists = []; devices = []; favorites = []; resolved = [:]; current = nil; next = nil; log = []; libraryStatus = ""
     }
     func refreshChoices() async {
         guard connected else { return }
-        do { devices = try await spotify.devices() } catch { notice = error.localizedDescription }
-        do { lists = try await spotify.lists() } catch { libraryStatus = error.localizedDescription }
+        let currentSession = marker
+        do {
+            let items = try await spotify.devices()
+            guard currentSession == marker else { return }
+            devices = items
+        } catch { if currentSession == marker { notice = error.localizedDescription } }
+        guard currentSession == marker else { return }
+        do {
+            let items = try await spotify.lists()
+            guard currentSession == marker else { return }
+            lists = items
+        } catch { if currentSession == marker { notice = error.localizedDescription } }
     }
-    private func reloadLibrary() {
+    private func refreshLibraryIfNeeded() {
+        if libraryTask == nil, libraryRefreshed.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true {
+            reloadLibrary()
+        }
+    }
+    func reloadLibrary() {
         libraryTask?.cancel()
-        let selections = prefs.rotations, useLikes = prefs.likes
+        let selections = prefs.rotations, useLikes = prefs.likes, useTop = includeTop
+        libraryStatus = "Reading your Spotify music…"
         libraryTask = Task {
             guard connected else { return }
+            defer { if !Task.isCancelled { libraryTask = nil } }
             var next: [Favorite] = [], problems: [String] = []
+            var top = Set<String>()
+            var rateLimited = false
+            if useTop, spotify.canReadTop {
+                for period in ["short_term","medium_term","long_term"] {
+                    do {
+                        let tracks = try await spotify.topTracks(period:period)
+                        for song in tracks where top.insert(song.id).inserted {
+                            next.append(Favorite(song:song,energy:.automatic,fromTopTracks:true))
+                        }
+                    } catch {
+                        problems.append("Top tracks · " + error.localizedDescription)
+                        rateLimited = (error as? ServiceError)?.status == 429
+                        break
+                    }
+                    if Task.isCancelled { return }
+                }
+            } else if useTop {
+                problems.append("Your earlier Spotify login covers saved songs. Log out and sign in again to include top tracks.")
+            }
             for (id, energy, name) in (useLikes ? [(nil as String?,Energy.automatic,"Liked Songs")] : []) + selections.map({ (Optional($0.id),$0.energy,$0.name) }) {
+                if Task.isCancelled { return }
+                if rateLimited { break }
                 do {
                     let tracks = try await spotify.rotation(id)
-                    next += tracks.map { Favorite(song:$0,energy:energy) }
-                } catch { problems.append(name + " · " + error.localizedDescription) }
-                if Task.isCancelled { return }
+                    next += tracks.filter { energy != .automatic || !top.contains($0.id) }.map { Favorite(song:$0,energy:energy,fromTopTracks:top.contains($0.id)) }
+                } catch {
+                    problems.append(name + " · " + error.localizedDescription)
+                    rateLimited = (error as? ServiceError)?.status == 429
+                }
             }
+            guard !Task.isCancelled else { return }
             favorites = next.shuffled()
-            libraryStatus = (["\(Set(next.map { $0.song.id }).count) songs in this rotation"] + problems).joined(separator:"\n")
+            libraryRefreshed = Date()
+            let count = Set(next.map { $0.song.id }).count
+            let total = count == 0 && problems.isEmpty ? "No recordings found. Choose a playlist in Music or save songs in Spotify." : "\(count) songs in your rotation"
+            libraryStatus = ([total] + problems).joined(separator:"\n")
         }
     }
     func setRoute(_ item: MKMapItem) async {
@@ -415,7 +470,11 @@ final class Station: ObservableObject {
                         guard marker == generation else { return }
                     }
                 }
-                if !resume && scheduledOpener == nil && favorites.isEmpty && prefs.rotations.isEmpty && prefs.likes { reloadLibrary(); await libraryTask?.value }
+                if !resume && scheduledOpener == nil && favorites.isEmpty && prefs.rotations.isEmpty && (prefs.likes || includeTop) {
+                    refreshLibraryIfNeeded()
+                    await libraryTask?.value
+                    if favorites.isEmpty { throw RadioError(libraryStatus) }
+                }
                 guard marker == generation else { return }
                 var songs = scheduledOpener.map { [$0.song] } ?? favorites.map(\.song)
                 if !resume && songs.isEmpty && prefs.rotations.isEmpty {
@@ -436,7 +495,7 @@ final class Station: ObservableObject {
             cancelTripResearch()
             status = "Listening on \(choice.name)"; blockedUntil = .distantPast; lastPoll = .distantPast
             pollAfter = .distantPast; consecutiveErrors = 0
-            gps.start(); reloadLibrary(); pulse()
+            gps.start(); refreshLibraryIfNeeded(); pulse()
             if let fix, abs(fix.timestamp.timeIntervalSinceNow) < 75 { receive(fix) }
             clockTask = Task {
                 while !Task.isCancelled {
