@@ -148,7 +148,7 @@ struct Story: Codable, Hashable, Identifiable {
     var id: String { "\(place)|\(artist)|\(title)|\(latitude)|\(longitude)" }
     var valid: Bool {
         guard let link = URL(string: source), link.scheme == "https",
-              let host = link.host, !host.isEmpty, point.valid,
+              let host = link.host, !host.isEmpty, point.valid, spotifyTrackID.map(CueTrack.validID) ?? true,
               areaRadius.map({ (0...15000).contains($0) }) ?? true else { return false }
         return [place, title, artist, reason].allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 600 }
     }
@@ -231,6 +231,12 @@ struct CueTrack: Codable, Hashable {
     var artist: String
     var spotifyTrackID: String? = nil
     var key: String { "program|\(artist.lowercased())|\(title.lowercased())" }
+    var resolutionKey: String { spotifyTrackID.map { "spotify:track:" + $0 } ?? key }
+    static func validID(_ value: String) -> Bool {
+        value.utf8.count == 22 && value.utf8.allSatisfy {
+            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0)
+        }
+    }
 }
 
 struct DriveCue: Codable, Equatable {
@@ -273,7 +279,9 @@ struct DriveProgram: Codable {
         for cue in cues {
             guard text(cue.id,90), text(cue.label,160), text(cue.reason,450),
                   cue.id.range(of:"^[A-Za-z0-9_-]+$",options:.regularExpression) != nil,
-                  (1...16).contains(cue.tracks.count), cue.tracks.allSatisfy({ text($0.title,160) && text($0.artist,160) }),
+                  (1...16).contains(cue.tracks.count), cue.tracks.allSatisfy({
+                      text($0.title,160) && text($0.artist,160) && ($0.spotifyTrackID.map(CueTrack.validID) ?? true)
+                  }),
                   cue.path.count <= 150, cue.path.allSatisfy(\.valid), (0...120000).contains(cue.radius),
                   cue.radius > 0 || (cue.trigger == .highwayOpening && cue.path.isEmpty),
                   cue.musicStyle.map({ text($0,160) }) ?? true else { throw RadioError("A driving cue has invalid songs, text, or coordinates.") }
@@ -448,7 +456,7 @@ struct ProgramDrive {
             let distance = cue.projection(context.point).away - cue.radius
             return distance <= 25000 ? (cue,1,distance) : nil
         }.sorted { a,b in a.1 != b.1 ? a.1 < b.1 : a.2 < b.2 }
-        return ordered.flatMap { $0.0.tracks }.filter { seen.insert($0.key).inserted }
+        return ordered.flatMap { $0.0.tracks }.filter { seen.insert($0.resolutionKey).inserted }
     }
 
     func moments(in program: DriveProgram, context: DriveContext, resolved: [String:Song], remaining: Double) -> [Moment] {
@@ -456,7 +464,7 @@ struct ProgramDrive {
             guard let match = window(cue,program:program,context:context) else { return [] }
             if let crossed = crossedAt[cue.id], context.elapsed - crossed + remaining > 300 { return [] }
             return cue.tracks.compactMap { track in
-                guard let song = resolved[track.key] else { return nil }
+                guard let song = resolved[track.resolutionKey] else { return nil }
                 let perTrack = match.priority == .regional || match.priority == .bookend ? "|" + track.key : ""
                 let departureID = match.phase == "in" ? "program|\(cue.id)|out" + perTrack : nil
                 return Moment(id:"program|\(cue.id)|\(match.phase)" + perTrack,point:context.point,song:song,
@@ -477,7 +485,7 @@ struct ProgramDrive {
         }
         let chosenPriority = due.first { cue, _ in chosenID?.hasPrefix("program|\(cue.id)|") == true }?.1.rawValue ?? 0
         return due.contains { cue, priority in
-            priority.rawValue > chosenPriority && cue.tracks.allSatisfy { resolved[$0.key] == nil }
+            priority.rawValue > chosenPriority && cue.tracks.allSatisfy { resolved[$0.resolutionKey] == nil }
         }
     }
 

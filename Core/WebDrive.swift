@@ -13,7 +13,7 @@ struct WebDriveSchedule: Codable {
         var spotifyId: String? = nil
         var durationMs: Double? = nil
         var targetMin: Double? = nil
-        var cue: CueTrack { CueTrack(title:title,artist:artist) }
+        var cue: CueTrack { CueTrack(title:title,artist:artist,spotifyTrackID:spotifyId) }
     }
     let id: UUID
     let points: [Point]
@@ -37,6 +37,7 @@ struct WebDriveSchedule: Codable {
             let queuedPin = track.pinned == true && track.targetMin != nil && lastMin >= 0 &&
                 abs(track.atMin - lastEnd) <= 0.05 && track.atMin <= durationMin + 60 * Double(min(60,tracks.count))
             guard Self.validText(track.title,limit:200), Self.validText(track.artist,limit:200),
+                  track.spotifyId.map(CueTrack.validID) ?? true,
                   Self.validText(track.chapter,limit:200),
                   track.reason.map({ $0.count <= 2000 }) ?? true,
                   (0...distanceKm+0.05).contains(track.atKm), targetOK, track.atMin.isFinite, track.atMin >= 0,
@@ -116,7 +117,7 @@ struct ScheduledDrive {
     mutating func next(km: Double, speed: Double, remaining: Double, current: Song,
                        resolved: [String:Song], missing: Set<String>) -> Pick? {
         for i in candidates(km:km,speed:speed,remaining:remaining) {
-            let track = schedule.tracks[i], songKey = track.cue.key
+            let track = schedule.tracks[i], songKey = track.cue.resolutionKey
             if missing.contains(songKey) { continue }
             guard let song = resolved[songKey] else { return nil }
             if song.id == current.id { used.insert(i); continue }

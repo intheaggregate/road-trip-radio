@@ -261,6 +261,7 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
                 if let s = Song(spotify:try await call("tracks/" + catalogID)),
                    normal(s.title) == title, normal(s.artist) == performer { return s }
             } catch let error as ServiceError where error.status == 404 || error.status == 400 { }
+            if strict { return nil }
         }
         let raw = try await search("track:" + requestedTitle + " artist:" + artist)
         let recordings = raw.filter { normal($0.artist) == performer }

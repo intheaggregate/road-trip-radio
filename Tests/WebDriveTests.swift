@@ -2,9 +2,11 @@ import XCTest
 @testable import RadioEngine
 
 final class WebDriveTests: XCTestCase {
-    private func file() throws -> Data {
+    private func file(ids: [Int:String] = [:]) throws -> Data {
         let tracks: [[String:Any]] = (0..<81).map { i in
-            ["title":"Song \(i)","artist":"Band","atKm":Double(i),"atMin":Double(i),"chapter":"Highway","pinned":i == 40]
+            var track: [String:Any] = ["title":"Song \(i)","artist":"Band","atKm":Double(i),"atMin":Double(i),"chapter":"Highway","pinned":i == 40]
+            if let id = ids[i] { track["spotifyId"] = id; track["title"] = "Same title" }
+            return track
         }
         let road: [String:Any] = ["from":["name":"Test origin"],"to":["name":"Test destination"],
                                   "points":[[0.0,0.0],[0.0,0.72]],"distanceKm":80.0,"durationMin":80.0]
@@ -19,6 +21,21 @@ final class WebDriveTests: XCTestCase {
         XCTAssertEqual(s.tracks[40].pinned,true)
         XCTAssertEqual(s.tracks.last?.title,"Song 80")
         XCTAssertEqual(s.id,program.webSchedule?.id)
+    }
+    func testImportedRecordingIDsKeepSameTitleVersionsDistinct() throws {
+        let a = "1111111111111111111111", b = "2222222222222222222222"
+        let imported = try XCTUnwrap(WebDriveSchedule.imported(file(ids:[0:a,1:b])).webSchedule)
+        let first = imported.tracks[0].cue, second = imported.tracks[1].cue
+        XCTAssertEqual(first.spotifyTrackID,a)
+        XCTAssertEqual(second.spotifyTrackID,b)
+        XCTAssertEqual(first.key,second.key)
+        XCTAssertNotEqual(first.resolutionKey,second.resolutionKey)
+        let known = [first.resolutionKey:Song(id:a,title:first.title,artist:first.artist,seconds:180),
+                     second.resolutionKey:Song(id:b,title:second.title,artist:second.artist,seconds:220)]
+        var drive = ScheduledDrive(imported,used:[0])
+        let pick = drive.next(km:1,speed:14,remaining:1,current:known[first.resolutionKey]!,resolved:known,missing:[])
+        XCTAssertEqual(pick?.song.id,b)
+        XCTAssertThrowsError(try WebDriveSchedule.imported(file(ids:[0:"not a recording ID"])))
     }
     func testQueuedArrivalPinsCanContinueAfterTheMappedArrivalOnlyAtThePreviousSongBoundary() throws {
         let source = try XCTUnwrap(WebDriveSchedule.imported(file()).webSchedule)

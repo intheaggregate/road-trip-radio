@@ -482,11 +482,11 @@ final class Station: ObservableObject {
                                 for index in trip.candidates(km:km,speed:startContext.speed,remaining:0).prefix(5) {
                                     let t = trip.schedule.tracks[index]
                                     if let song = try await spotify.resolve(title:t.title,artist:t.artist,catalogID:t.spotifyId,strict:true) {
-                                        resolved[t.cue.key] = song
+                                        resolved[t.cue.resolutionKey] = song
                                         scheduledOpener = Pick(song:song,reason:t.reason ?? t.chapter,momentID:trip.key(index),personal:t.pinned == true)
                                         break
                                     }
-                                    missingScheduled.insert(t.cue.key)
+                                    missingScheduled.insert(t.cue.resolutionKey)
                                 }
                             }
                             break
@@ -589,20 +589,20 @@ final class Station: ObservableObject {
         var scheduleKeys = Set<String>()
         if let drive, let trip = scheduled, let km = trip.position(drive) {
             let tracks = trip.candidates(km:km,speed:drive.speed,remaining:65,lookAhead:true).map { trip.schedule.tracks[$0] }
-            soundtrack = tracks.filter { !missingScheduled.contains($0.cue.key) }.map(\.cue)
-            for track in tracks { scheduleKeys.insert(track.cue.key); scheduleIDs[track.cue.key] = track.spotifyId }
+            soundtrack = tracks.filter { !missingScheduled.contains($0.cue.resolutionKey) }.map(\.cue)
+            for track in tracks { scheduleKeys.insert(track.cue.resolutionKey) }
         } else if let drive, let program = selectedDriveProgram { soundtrack = programDrive.preload(in:program,context:drive) }
         else { soundtrack = [] }
-        let pending = soundtrack.filter { resolved[$0.key] == nil && (lookupAfter[$0.key] ?? .distantPast) <= Date() }
+        let pending = soundtrack.filter { resolved[$0.resolutionKey] == nil && (lookupAfter[$0.resolutionKey] ?? .distantPast) <= Date() }
         let nearby = allStories.filter { $0.point.distance(to:p) < 30000 && resolved[$0.id] == nil && (lookupAfter[$0.id] ?? .distantPast) <= Date() }
             .sorted { $0.point.distance(to:p) < $1.point.distance(to:p) }
-        for track in pending where track.spotifyTrackID != nil { scheduleIDs[track.key] = track.spotifyTrackID }
+        for track in pending where track.spotifyTrackID != nil { scheduleIDs[track.resolutionKey] = track.spotifyTrackID }
         for story in nearby where story.spotifyTrackID != nil { scheduleIDs[story.id] = story.spotifyTrackID }
         let target = drive?.energy ?? .cruise
         let choices = (drive.map(cloudMusic) ?? []) + RoadSong.selections
         var knownMusic = Set<String>()
         let music = choices.filter { $0.energy == target && knownMusic.insert($0.key).inserted && resolved[$0.key] == nil && (lookupAfter[$0.key] ?? .distantPast) <= Date() }
-        let lookups = pending.map { (key:$0.key,title:$0.title,artist:$0.artist) } +
+        let lookups = pending.map { (key:$0.resolutionKey,title:$0.title,artist:$0.artist) } +
             nearby.map { (key:$0.id,title:$0.title,artist:$0.artist) } +
             music.map { (key:$0.key,title:$0.title,artist:$0.artist) }
         guard !lookups.isEmpty else { return }
@@ -698,7 +698,7 @@ final class Station: ObservableObject {
             if planned == nil, state.remaining > 15, lookupTask != nil,
                let trip = scheduled,
                trip.candidates(km:km,speed:drive.speed,remaining:state.remaining).contains(where:{
-                   let key = trip.schedule.tracks[$0].cue.key
+                   let key = trip.schedule.tracks[$0].cue.resolutionKey
                    return resolved[key] == nil && !missingScheduled.contains(key)
                }) {
                 status = "Matching the next scheduled recording"; pollAfter = Date().addingTimeInterval(7); return
