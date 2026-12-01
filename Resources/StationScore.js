@@ -582,6 +582,16 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   // social-radio/dist/semantic-catalog.mjs
   var facts = [
     {
+      "title": "Viva Las Vegas",
+      "artist": "Elvis Presley",
+      "source": "https://thesongbook.org/media/8310/september-perfect-harmony-outline.pdf#page=5",
+      "target": "city:5506956",
+      "relation": "subject",
+      "reason": "Presley sings about the lights and gambling tables of Las Vegas in the title number from his 1964 film.",
+      "tags": ["rock and roll", "nightlife"],
+      "moods": ["windows-down", "second-wind"]
+    },
+    {
       "title": "Cincinnati, Ohio",
       "artist": "Connie Smith",
       "source": "https://www.mlb.com/reds/news/why-fans-sing-cincinnati-ohio-at-great-american-ball-park",
@@ -34354,6 +34364,8 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       });
     }
     const spans = getRouteRegions(road), semantic = semanticCandidates(road, places3, spans, semanticPacks);
+    const exactSemanticSongs = new Set(preciseSemanticAnchors(semanticPacks).map(songKey2));
+    const targetsPlace = (t) => isSpecificSong(t) || exactSemanticSongs.has(songKey2(t));
     function offer(track, place, relation, { bonus = 0, researched = false, form } = {}) {
       if (!track || !Number.isFinite(place.km) || place.km < 0 || place.km > road.distanceKm || !field2(track.title, 180) || !field2(track.artist, 175) || !field2(place.name, 150)) return;
       const atMin = minAt(road, place.km), chapter = byKm(place.km), key3 = songKey2(track);
@@ -34414,7 +34426,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         for (const t of choices) offer(t, context, "local-credit", { bonus: (t === preferred ? 1 : 0) + (endpoint ? 4 : 0) });
       }
       for (const { track, form } of titleMatches(place, library2.titleIndex)) {
-        if (isSpecificSong(track)) continue;
+        if (targetsPlace(track)) continue;
         const exact = form === "exact";
         const reason = (library2.person.has(track.key) ? "A recording from your listening collection" : "A station recording") + (exact ? " whose title matches " : " whose title names ") + place.name + ".";
         offer({ ...track, reason, source: void 0 }, context, "title-match", { bonus: (form === "qualified" ? 6 : exact ? 2 : 0) + (endpoint ? 3 : 0), form });
@@ -34465,7 +34477,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (/^[A-Za-z0-9]{22}$/.test(d.spotifyArtistId || "")) track.spotifyArtistId = d.spotifyArtistId;
       if (Number.isFinite(d.durationMs) && d.durationMs >= 2e4 && d.durationMs <= 36e5) track.durationMs = d.durationMs;
       const artistOrigin = ["born-in", "formed-in", "artist-origin"].includes(relation);
-      if (!artistOrigin || !isSpecificSong(track)) offer(track, place, relation, { researched: !curated });
+      if (!artistOrigin || !targetsPlace(track)) offer(track, place, relation, { researched: !curated });
       if (!["born-in", "formed-in", "artist-origin"].includes(relation) || !field2(d.artistReason, 500)) return;
       const corroborated = matchingRecording(track, library2);
       if (!track.spotifyArtistId && !corroborated) return;
@@ -34473,7 +34485,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (expandedArtists.has(identity)) return;
       expandedArtists.add(identity);
       for (const own of library2.byArtist.get(fold(track.artist)) || []) {
-        if (own.key === songKey2(track) || isSpecificSong(own)) continue;
+        if (own.key === songKey2(track) || targetsPlace(own)) continue;
         const identified = track.spotifyArtistId && own.spotifyArtistId ? track.spotifyArtistId === own.spotifyArtistId : corroborated;
         if (!identified) continue;
         offer({ ...own, reason: field2(d.artistReason, 500), source: d.source }, place, relation, { researched: !curated });
@@ -34515,6 +34527,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         const lo = first + i * minutes / count, hi = first + (i + 1) * minutes / count;
         let winner;
         for (const t of pool) {
+          if (targetsPlace(t) && !["setting", "subject"].includes(t.relation)) continue;
           const duration = (t.durationMs || recordingDurationMs(t) || 24e4) / 6e4;
           if (duration > hi - lo - 0.4) continue;
           const positions = [0.48, 0.22, 0.75, 0.06, 0.93].map((f) => lo + 0.2 + f * (hi - lo - duration - 0.4));
