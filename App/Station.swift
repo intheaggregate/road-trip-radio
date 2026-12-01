@@ -371,8 +371,15 @@ final class Station: ObservableObject {
                     rateLimited = (error as? ServiceError)?.status == 429
                 }
             }
+            var genres = [String:[String]]()
+            if !Task.isCancelled, !rateLimited, useTop, spotify.canReadTop {
+                genres = (try? await spotify.topArtistGenres()) ?? [:]
+            }
             guard !Task.isCancelled else { return }
-            for i in next.indices { next[i].affinity = affinity[next[i].song.id] ?? 0 }
+            for i in next.indices {
+                next[i].affinity = affinity[next[i].song.id] ?? 0
+                next[i].artistGenres = next[i].song.spotifyArtistID.flatMap { genres[$0] } ?? []
+            }
             favorites = next.shuffled()
             libraryRefreshed = Date()
             let count = Set(next.map { $0.song.id }).count

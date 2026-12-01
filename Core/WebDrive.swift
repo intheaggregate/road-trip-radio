@@ -11,6 +11,8 @@ struct WebDriveSchedule: Codable {
         var pinned: Bool? = nil
         var placeCue: Bool? = nil
         var spotifyId: String? = nil
+        var durationMs: Double? = nil
+        var targetMin: Double? = nil
         var cue: CueTrack { CueTrack(title:title,artist:artist) }
     }
     let id: UUID
@@ -29,16 +31,22 @@ struct WebDriveSchedule: Codable {
               distanceKm.isFinite, durationMin.isFinite, distanceKm > 0, durationMin > 0,
               distanceKm <= 100000, durationMin <= 200000,
               (1...20000).contains(tracks.count) else { throw RadioError("This drive has invalid geometry, length, or track count.") }
-        var lastKm = -1.0, lastMin = -1.0
+        var lastKm = -1.0, lastMin = -1.0, lastEnd = -1.0
         for track in tracks {
+            let targetOK = track.targetMin.map { $0.isFinite && (0...durationMin).contains($0) } ?? true
+            let queuedPin = track.pinned == true && track.targetMin != nil && lastMin >= 0 &&
+                abs(track.atMin - lastEnd) <= 0.05 && track.atMin <= durationMin + 60 * Double(min(60,tracks.count))
             guard Self.validText(track.title,limit:200), Self.validText(track.artist,limit:200),
                   Self.validText(track.chapter,limit:200),
                   track.reason.map({ $0.count <= 2000 }) ?? true,
-                  (0...distanceKm+0.05).contains(track.atKm), (0...durationMin+0.05).contains(track.atMin),
+                  (0...distanceKm+0.05).contains(track.atKm), targetOK, track.atMin.isFinite, track.atMin >= 0,
+                  track.atMin <= durationMin + 0.05 || queuedPin,
                   track.atKm + 0.001 >= lastKm, track.atMin + 0.001 >= lastMin else {
                 throw RadioError("A scheduled song has invalid text, timing, or route order.")
             }
             lastKm = track.atKm; lastMin = track.atMin
+            let ms = track.durationMs ?? 240000
+            lastEnd = lastMin + ((20000...3600000).contains(ms) ? ms / 60000 : 4)
         }
         guard Road(points:points,duration:durationMin*60).length > 5 else { throw RadioError("The road trace is too short.") }
     }

@@ -187,6 +187,7 @@ struct Favorite {
     let energy: Energy
     var fromTopTracks = false
     var affinity = 0.0
+    var artistGenres: [String] = []
 }
 
 struct RoadSong {
@@ -598,8 +599,9 @@ struct Mix {
             else { reason = "An easygoing pick for the open road." }
             return Pick(song:match.song,reason:reason,momentID:"energy|" + match.song.id)
         }
+        let pacing = RouteMusicIndex.Pacing(energy:targetEnergy,speed:context.speed)
         func cost(_ item: Favorite) -> Double {
-            var score = Double(playCounts[item.song.id, default: 0]) * 260
+            var score = Double(playCounts[item.song.id, default: 0]) * 260 - pacing.fit(item) - item.affinity
             if item.fromTopTracks { score -= 15 }
             if let index = recent.lastIndex(of: item.song.id) { score += 1500 + Double(index) * 12 }
             if item.energy != targetEnergy { score += item.energy == .automatic ? 80 : 190 }

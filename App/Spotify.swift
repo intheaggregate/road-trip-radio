@@ -289,6 +289,15 @@ final class Spotify: NSObject, ASWebAuthenticationPresentationContextProviding {
         guard let items = page["items"] as? [Object] else { throw RadioError("Spotify couldn’t read the top tracks for this account.") }
         return items.compactMap(Song.init(spotify:))
     }
+    func topArtistGenres() async throws -> [String:[String]] {
+        let page = try await call("me/top/artists",query:["time_range":"medium_term","limit":"50"])
+        var genres = [String:[String]]()
+        for item in page["items"] as? [Object] ?? [] {
+            guard let id = item["id"] as? String, let hints = item["genres"] as? [String], !hints.isEmpty else { continue }
+            genres[id] = Array(hints.prefix(16)).map { $0.lowercased() }
+        }
+        return genres
+    }
     func rotation(_ id: String?) async throws -> [Song] {
         let path = id.map { "playlists/" + $0 + "/items" } ?? "me/tracks"
         func extract(_ page: Object) -> [Song] {

@@ -20,6 +20,18 @@ final class WebDriveTests: XCTestCase {
         XCTAssertEqual(s.tracks.last?.title,"Song 80")
         XCTAssertEqual(s.id,program.webSchedule?.id)
     }
+    func testQueuedArrivalPinsCanContinueAfterTheMappedArrivalOnlyAtThePreviousSongBoundary() throws {
+        let source = try XCTUnwrap(WebDriveSchedule.imported(file()).webSchedule)
+        var arrival = WebDriveSchedule.Track(title:"Home",artist:"Band",chapter:"Arrival",atKm:80,atMin:80,pinned:true)
+        arrival.durationMs = 180000
+        func check(_ minute: Double, pin: Bool) throws {
+            let next = WebDriveSchedule.Track(title:"Final song",artist:"Band",chapter:"Arrival",atKm:80,atMin:minute,pinned:pin,targetMin:80)
+            try WebDriveSchedule(id:source.id,points:source.points,distanceKm:80,durationMin:80,tracks:[arrival,next]).validate()
+        }
+        XCTAssertNoThrow(try check(83,pin:true))
+        XCTAssertThrowsError(try check(93,pin:true))
+        XCTAssertThrowsError(try check(83,pin:false))
+    }
     func testScheduledPinsWinNearTheirMarkerAndConsumedSlotsDoNotReplay() throws {
         let plan = try XCTUnwrap(WebDriveSchedule.imported(file()).webSchedule)
         let known = Dictionary(uniqueKeysWithValues:plan.tracks.map { t in

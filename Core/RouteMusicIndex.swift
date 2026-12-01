@@ -9,6 +9,25 @@ struct RouteMusicIndex: Decodable {
     }
     let places: [Place]
 
+    struct Pacing {
+        let seconds: Double, genres: [String]
+        init(energy: Energy, speed: Double, terrain: String = "") {
+            seconds = energy == .mellow ? 300 : energy == .upbeat ? 175 : speed > 23 ? 245 : 210
+            if terrain.localizedCaseInsensitiveContains("changing elevation") {
+                genres = ["atmospheric","black metal","post-rock","ambient","dark folk"]
+            } else if energy == .mellow { genres = ["ambient","dream pop","folk","acoustic","downtempo","cool jazz"] }
+            else if energy == .upbeat { genres = ["punk","dance","funk","disco","garage rock","drum and bass"] }
+            else { genres = ["indie rock","country rock","soul","americana","power pop"] }
+        }
+        func fit(_ recording: Favorite) -> Double {
+            // Artist-level genre hints never establish the mood of a particular song.
+            let style = recording.artistGenres.contains { genre in genres.contains(where:{ genre.contains($0) }) }
+            let duration = recording.song.seconds
+            let length = duration > 0 ? max(-14, 8 - 20 * abs(log(duration / seconds))) : 0
+            return length + (style ? 9 : 0)
+        }
+    }
+
     struct Candidate {
         let story: Story
         let along: Double, score: Double
@@ -25,7 +44,8 @@ struct RouteMusicIndex: Decodable {
     }
 
     /// A connected listener can build ordinary chapters even where nobody
-    /// has documented a local song. Only listener-labeled energy is trusted.
+    /// has documented a local song. Track duration controls the pacing when
+    /// the listener and the provider have supplied no style information.
     static func rotation(for slots: [SoundtrackSlot], on road: Road, starting: Date, energy: Energy,
                          favorites: [Favorite], excluding: Set<String>) -> [String:[CueTrack]] {
         var selected = [String:[CueTrack]](), used = excluding, performerCounts = [String:Int]()
@@ -41,14 +61,17 @@ struct RouteMusicIndex: Decodable {
             let hour = (solar + 86400).truncatingRemainder(dividingBy:86400) / 3600
             let target: Energy = energy != .automatic ? energy : hour < 6 || hour >= 20 ? .mellow :
                 (slot.trigger == .longStretch || slot.trigger == .arrival ? .upbeat : .cruise)
+            let speed = road.duration > 0 ? road.length / road.duration : 0
+            let pacing = Pacing(energy:target,speed:speed,terrain:slot.label)
             let stretch = slot.trigger == .region || slot.trigger == .longStretch
             var options = favorites.filter { !used.contains(CueTrack(title:$0.song.title,artist:$0.song.artist).key) }
             let available = Set(options.map { CueTrack(title:$0.song.title,artist:$0.song.artist).key }).count
             let count = min(stretch ? 5 : 1, max(1, available - (open.count - index - 1)))
             for _ in 0..<count {
                 func score(_ f: Favorite) -> Double {
-                    let match = f.energy == target ? 22.0 : f.energy == .automatic ? 8.0 : 0
-                    return match + (f.fromTopTracks ? 5 : 0) + f.affinity -
+                    // User labels are stronger evidence than artist-level genre hints.
+                    let match = f.energy == target ? 29.0 : f.energy == .automatic ? 6.0 : 0
+                    return match + pacing.fit(f) + (f.fromTopTracks ? 5 : 0) + f.affinity -
                         Double(performerCounts[f.song.artist.lowercased(),default:0]) * 17
                 }
                 guard let best = options.max(by:{ a, b in
@@ -65,7 +88,7 @@ struct RouteMusicIndex: Decodable {
         return selected
     }
 
-    func candidates(on road: Road, favorites: [Favorite], known: [Story]) -> [Candidate] {
+    func candidates(on road: Road, favorites: [Favorite], known: [Story], excluding: Set<String> = []) -> [Candidate] {
         guard road.length > 0 else { return [] }
         let ranked = favorites.sorted { a, b in
             if a.fromTopTracks != b.fromTopTracks { return a.fromTopTracks }
@@ -75,6 +98,7 @@ struct RouteMusicIndex: Decodable {
         var byArtist = [String:Favorite](), byTrack = [String:Favorite]()
         for liked in ranked {
             let track = CueTrack(title:liked.song.title,artist:liked.song.artist)
+            guard !excluding.contains(track.key) else { continue }
             if byTrack[track.key] == nil { byTrack[track.key] = liked }
             if let id = liked.song.spotifyArtistID, byArtist[id] == nil { byArtist[id] = liked }
         }

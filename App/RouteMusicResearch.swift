@@ -10,8 +10,8 @@ private actor MusicEvidenceStore {
               let index = try? JSONDecoder().decode(RouteMusicIndex.self,from:data) else { return RouteMusicIndex(places:[]) }
         return index
     }()
-    func candidates(_ road: Road, favorites: [Favorite], known: [Story]) -> [RouteMusicIndex.Candidate] {
-        index.candidates(on:road,favorites:favorites,known:known)
+    func candidates(_ road: Road, favorites: [Favorite], known: [Story], excluding: Set<String>) -> [RouteMusicIndex.Candidate] {
+        index.candidates(on:road,favorites:favorites,known:known,excluding:excluding)
     }
 }
 
@@ -19,7 +19,7 @@ enum RouteMusicResearch {
     static func stops(on road: Road, known: [Story], favorites: [Favorite], limit: Int = 26,
                       excluding: Set<String> = [], reserved: [Double] = [], online: Bool = false) async -> [SoundtrackSlot] {
         guard road.length > 0, limit > 0, !Task.isCancelled else { return [] }
-        var candidates = await MusicEvidenceStore.shared.candidates(road,favorites:favorites,known:known)
+        var candidates = await MusicEvidenceStore.shared.candidates(road,favorites:favorites,known:known,excluding:excluding)
         if online {
             let deadline = Date().addingTimeInterval(23)
             // Fill the largest gaps first, so even a slow provider can contribute.
@@ -32,7 +32,7 @@ enum RouteMusicResearch {
                 let time = deadline.timeIntervalSinceNow
                 guard !Task.isCancelled, time > 1, let p = road.point(atDistance:road.length * fraction) else { break }
                 if let found = await lookup(p,seconds:min(time,9)) {
-                    candidates += RouteMusicIndex(places:[]).candidates(on:road,favorites:favorites,known:found)
+                    candidates += RouteMusicIndex(places:[]).candidates(on:road,favorites:favorites,known:found,excluding:excluding)
                 }
             }
         }
