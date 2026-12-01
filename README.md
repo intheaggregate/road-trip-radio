@@ -55,6 +55,8 @@ The phone can distinguish departing a city, arriving from outside it, entering a
 
 Town locations use [GeoNames](https://www.geonames.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Regional boundaries use public-domain [Natural Earth](https://www.naturalearthdata.com/) maps. Region, artist and song relationships include public-domain [Wikidata](https://www.wikidata.org/wiki/Wikidata:Licensing) statements and source-attributed music facts in the bundled catalog.
 
+To use sourced song or suite research from the web studio, open **Places → Import trip file** and pick the song context JSON from Files. The next full drive uses its song settings, regional connections, moods and ordered works. Swipe a research pack in Places to remove it.
+
 ## Optional live picks with ChatGPT
 
 In **Settings**, select **Continue with ChatGPT**, approve plan usage, and enable live picks for drives. The iPhone contacts OpenAI directly over Wi-Fi or cellular using your eligible ChatGPT plan. Your PC can be off. The phone sends the approximate town, weather, energy and, where enabled, the regional musical style. Spotify account information and exact GPS coordinates stay on the phone during this request. Spotify receives track searches and playback commands separately. [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart)

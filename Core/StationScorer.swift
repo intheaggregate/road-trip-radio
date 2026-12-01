@@ -9,6 +9,9 @@ enum StationScorer {
     static func sequenceAlbums(tracks: Data, engineURL: URL) throws -> [String] {
         try JSONDecoder().decode([String].self,from:run("albums",settings:tracks,engineURL:engineURL))
     }
+    static func validateContext(_ pack: Data, engineURL: URL) throws -> Data {
+        try run("contextPack",settings:pack,engineURL:engineURL)
+    }
     private static func run(_ method: String, settings: Data, engineURL: URL) throws -> Data {
         guard let json = String(data:settings,encoding:.utf8), let context = JSContext() else {
             throw RadioError("The station planner could not start.")

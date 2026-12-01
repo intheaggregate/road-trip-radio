@@ -73,6 +73,7 @@ final class Station: ObservableObject {
     private let bundledProgram: DriveProgram?
     private let programsKey = "radio.drivePrograms.v1"
     @Published private var importedPrograms: [DriveProgram] = []
+    @Published private(set) var songContextPacks: [String:Data] = [:]
     @Published private(set) var avoidedSuggestions: [CueTrack] =
         UserDefaults.standard.data(forKey:"radio.avoidedSuggestions").flatMap { try? JSONDecoder().decode([CueTrack].self,from:$0) } ?? []
     @Published private(set) var savedRituals: [SavedRitual] =
@@ -128,6 +129,14 @@ final class Station: ObservableObject {
                       program.webSchedule != nil else { continue }
                 importedPrograms.removeAll { $0.name == program.name }
                 importedPrograms.append(program)
+            }
+        }
+        if let folder=try? Self.scheduleFolder("Song context"),
+           let files=try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) {
+            for file in files where file.pathExtension=="json" {
+                if let data=try? Data(contentsOf:file), let header=try? JSONDecoder().decode(ContextHeader.self,from:data) {
+                    songContextPacks[header.name]=data
+                }
             }
         }
         if let url = Bundle.main.url(forResource:"Landmarks",withExtension:"json"),
@@ -242,9 +251,9 @@ final class Station: ObservableObject {
         selectProgram(program.name)
         researchStatus = "\(program.name) is ready in Drive."
     }
-    private static func scheduleFolder() throws -> URL {
+    private static func scheduleFolder(_ name: String = "Drive schedules") throws -> URL {
         let base = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-        let url = base.appendingPathComponent("Drive schedules",isDirectory:true)
+        let url = base.appendingPathComponent(name,isDirectory:true)
         try FileManager.default.createDirectory(at:url,withIntermediateDirectories:true)
         return url
     }
@@ -745,6 +754,18 @@ final class Station: ObservableObject {
         researchStatus = "\(pack.name) · \(additions.count) new sourced picks"
         if driving, let point { resolveNear(point) }
     }
+    private struct ContextHeader: Decodable { let name:String }
+    private func contextFile(_ name:String) throws -> URL {
+        let hash=SHA256.hash(data:Data(name.utf8)).map{String(format:"%02x",$0)}.joined()
+        return try Self.scheduleFolder("Song context").appendingPathComponent(hash+".json")
+    }
+    func removeContext(_ name:String) {
+        do {
+            try FileManager.default.removeItem(at:contextFile(name))
+            songContextPacks.removeValue(forKey:name)
+            researchStatus=""
+        } catch { notice=error.localizedDescription }
+    }
     func importPack(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -756,6 +777,15 @@ final class Station: ObservableObject {
             let format = try JSONDecoder().decode(Header.self,from:data).format
             if format == "road-trip-radio-drive" {
                 try storeProgram(WebDriveSchedule.imported(data),replacing:true)
+                return
+            }
+            if format=="road-trip-radio-song-context" {
+                guard let engine=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
+                let pack=try StationScorer.validateContext(data,engineURL:engine)
+                let header=try JSONDecoder().decode(ContextHeader.self,from:pack)
+                try pack.write(to:contextFile(header.name),options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+                songContextPacks[header.name]=pack
+                researchStatus=header.name+" is ready for your next drive."
                 return
             }
             guard data.count <= 160_000 else { throw RadioError("Choose a full drive export or a cue pack under 160 KB.") }

@@ -21,7 +21,8 @@ var TripStation = (() => {
   var native_station_exports = {};
   __export(native_station_exports, {
     albums: () => albums,
-    build: () => build
+    build: () => build,
+    contextPack: () => contextPack
   });
 
   // social-radio/dist/music.mjs
@@ -838,6 +839,36 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   // social-radio/dist/semantic-music.mjs
   var normalize = (s) => String(s ?? "").normalize("NFKC").replace(/[’‘]/g, "'").toLowerCase().trim();
   var key = (t) => normalize(t.artist) + "" + normalize(t.title);
+  var limitedText = (x, n) => typeof x === "string" && x.trim().length > 0 && x.length <= n && !/[\u0000-\u001f]/.test(x);
+  var packFormat = "road-trip-radio-song-context";
+  var relations = /* @__PURE__ */ new Set(["subject", "setting", "artist-origin", "theme"]);
+  var moodNames = /* @__PURE__ */ new Set(["after-dark", "golden-hour", "windows-down", "second-wind"]);
+  var targets = /^(?:city:\d{1,12}|region:[A-Z0-9][A-Z0-9_-]{1,18}|anywhere)$/;
+  function evidenceLink(value) {
+    if (!limitedText(value, 1200)) return false;
+    try {
+      const u = new URL(value);
+      return u.protocol === "https:" && !u.username && !u.password && !u.port && /^[a-z\d-]+(?:\.[a-z\d-]+)*\.[a-z]{2,}$/i.test(u.hostname) && !/(^|\.)(?:spotify\.com|spotifycdn\.com|scdn\.co|spotifycdn\.net|spotify\.link)$/.test(u.hostname);
+    } catch {
+      return false;
+    }
+  }
+  function textList(value, maxItems, maxLength) {
+    return Array.isArray(value) && value.length <= maxItems && value.every((t) => limitedText(t, maxLength));
+  }
+  function readContextPack(obj) {
+    if (obj?.format !== packFormat || obj.version !== 1 || !Array.isArray(obj.facts) || obj.facts.length > 400 || !Array.isArray(obj.sequences) || obj.sequences.length > 80) throw Error("Choose a Road Trip Radio song context pack.");
+    if (!limitedText(obj.name, 180)) throw Error("This song context pack needs a name.");
+    const facts2 = obj.facts.map((t) => {
+      if (!t || !limitedText(t.title, 180) || !limitedText(t.artist, 160) || !limitedText(t.reason, 480) || !evidenceLink(t.source) || !targets.test(t.target) || !relations.has(t.relation) || t.target === "anywhere" !== (t.relation === "theme") || !textList(t.tags, 12, 32) || !textList(t.moods, 4, 32) || !t.moods.every((v) => moodNames.has(v))) throw Error("A song context entry has an invalid source, location, or musical connection.");
+      return { title: t.title.trim(), artist: t.artist.trim(), target: t.target, relation: t.relation, reason: t.reason.trim(), source: t.source, tags: [...t.tags], moods: [...t.moods] };
+    });
+    const sequences2 = obj.sequences.map((s) => {
+      if (!s || !limitedText(s.work, 180) || !limitedText(s.artist, 160) || !["ordered", "consecutive"].includes(s.mode) || !textList(s.titles, 100, 200) || s.titles.length < 2 || new Set(s.titles.map(normalize)).size !== s.titles.length || !limitedText(s.reason, 480) || !evidenceLink(s.source)) throw Error("An ordered work has an invalid track list or source.");
+      return { artist: s.artist.trim(), work: s.work.trim(), mode: s.mode, titles: s.titles.map((t) => t.trim()), reason: s.reason.trim(), source: s.source };
+    });
+    return { format: packFormat, version: 1, name: obj.name.trim(), facts: facts2, sequences: sequences2 };
+  }
   var factId = (t) => key(t) + "" + t.target + "" + t.relation;
   var unique = (a, id) => [...new Map(a.map((v) => [id(v), v])).values()];
   var empty = [];
@@ -33280,6 +33311,21 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       tags: ["piano", "soul", "reflective"]
     },
     {
+      label: "Chinatown, Manhattan",
+      parentPlace: "New York City",
+      scope: "neighborhood",
+      point: [40.71495, -73.9983],
+      radiusKm: 0.45,
+      title: "New York State of Mind",
+      artist: "Billy Joel",
+      relation: "setting",
+      reason: "Billy Joel names Chinatown as one of the Manhattan neighborhoods he imagines returning to in this song.",
+      source: "https://www.billyjoel.com/song/new-york-state-mind-2/",
+      mapSource: "https://www.nyc.gov/assets/sbs/downloads/pdf/neighborhoods/avenyc-cdna-chinatown.pdf",
+      recording: ["6yjKlmm7vOszkXEUku1EM1", 363286],
+      tags: ["piano", "soul", "reflective"]
+    },
+    {
       label: "Harlem",
       point: [40.80903, -73.94837],
       radiusKm: 3,
@@ -33588,6 +33634,17 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   var catalog = [...places2, turnpike];
   var exactPlaceSongs = catalog.filter((entry) => ["setting", "subject"].includes(entry.relation));
   var localSceneSeeds = places2.filter((entry) => entry.artistReason && entry.spotifyArtistId);
+  var textKey = (value) => typeof value === "string" ? value.trim().normalize("NFC").toLowerCase() : "";
+  function settingWithinRequest(road, track, center, radiusKm, idealKm) {
+    const children = places2.filter((p) => p.parentPlace && textKey(p.title) === textKey(track.title) && textKey(p.artist) === textKey(track.artist) && p.radiusKm < radiusKm / 3 && distance(p.point, center) + p.radiusKm <= radiusKm);
+    if (!children.length) return;
+    const choices = children.map((entry) => ({ entry, ...locateOnRoute(road, ...entry.point) })).filter((t) => t.offsetKm <= t.entry.radiusKm).sort((a, b) => a.entry.radiusKm - b.entry.radiusKm || Math.abs(a.km - idealKm) - Math.abs(b.km - idealKm));
+    if (choices.length) return choices[0];
+    for (const child of children) {
+      const entry = places2.find((p) => p.label === child.parentPlace && p.title === child.title && p.artist === child.artist);
+      if (entry && distance(pointAtKm(road, idealKm), entry.point) <= entry.radiusKm) return { entry, km: idealKm };
+    }
+  }
   function candidate(entry, km, offsetKm) {
     const { point, recording, ...track } = entry;
     return {
@@ -34283,7 +34340,14 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   function resolveRitual(r, from, to, road) {
     if (!matchesDrive(r, from, to)) return;
     const ideal = ritualPosition(r, from, to, road);
-    if (Number.isFinite(ideal)) return { km: ideal };
+    if (Number.isFinite(ideal)) {
+      if (r.policy === "must-play" && r.trigger === "nearby" && !Number.isFinite(r.bearing)) {
+        const town = cityById3.get(r.placeId), center = [r.lat ?? town?.lat, r.lon ?? town?.lon];
+        const refined = settingWithinRequest(road, r, center, clamp(Number(r.radiusKm) || 2, 0.05, 25), ideal);
+        if (refined) return refined;
+      }
+      return { km: ideal };
+    }
     for (const alternate of (Array.isArray(r.alternates) ? r.alternates : []).slice(0, 8)) {
       if (!alternate || typeof alternate !== "object") continue;
       const km = ritualPosition(alternate, from, to, road);
@@ -34343,12 +34407,17 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       const moment = resolveRitual(r, from, to, road), km = moment?.km;
       if (!Number.isFinite(km)) continue;
       const track = { title: field2(r.title, 180), artist: field2(r.artist, 160), reason: moment.reason || field2(r.reason, 320) || "Your song for this moment." };
+      const setting = moment.entry;
+      if (setting) {
+        track.reason = setting.reason;
+        track.source = setting.source;
+      }
       if (/^[a-zA-Z0-9]{22}$/.test(r.spotifyId || "")) track.spotifyId = r.spotifyId;
       if (Number.isFinite(r.durationMs) && r.durationMs >= 2e4 && r.durationMs <= 36e5) track.durationMs = r.durationMs;
       const atMin = minAt(road, km), key3 = songKey2(track);
       if (pins.some((a) => Math.abs(a.atMin - atMin) < 1)) warnings.push("Two personal songs fall at the same point. They are listed in your ritual order.");
       const duration = (track.durationMs || library2.person.get(key3)?.durationMs || recordingDurationMs(track) || 24e4) / 6e4;
-      const label = field2(r.label, 120) || r.trigger;
+      const label = setting?.label || field2(r.label, 120) || r.trigger;
       pins.push({
         track,
         key: key3,
@@ -34357,6 +34426,10 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         atMin,
         pinned: true,
         ritualId: field2(r.id, 120) || "ritual-" + i,
+        place: setting?.label,
+        scope: setting ? setting.scope || "place" : void 0,
+        relation: setting?.relation,
+        offsetKm: moment.offsetKm,
         requestRule: r.policy === "must-play" ? r : void 0,
         fallback: moment.fallback,
         targetOffsetKm: moment.targetOffsetKm,
@@ -34411,6 +34484,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
         location: true,
         selectionReason,
         scope,
+        parentPlace: place.parentPlace,
         regionId: place.regionId,
         regionStartKm: place.regionStartKm,
         regionEndKm: place.regionEndKm
@@ -34463,7 +34537,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (!d || !field2(d.reason, 500) || !field2(d.label, 150) || !Number.isFinite(d.km) || d.km < 0 || d.km > road.distanceKm) return;
       const relation = curated ? d.relation : researchRelation(d);
       if (!evidenceScore(relation)) return;
-      const place = { name: d.label, km: d.km, offsetKm: d.offsetKm, radiusKm: d.radiusKm };
+      const place = { name: d.label, km: d.km, offsetKm: d.offsetKm, radiusKm: d.radiusKm, scope: curated ? d.scope : void 0, parentPlace: curated ? d.parentPlace : void 0 };
       const track = {
         title: field2(d.title, 180),
         artist: field2(d.artist, 175),
@@ -34477,7 +34551,7 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
       if (/^[A-Za-z0-9]{22}$/.test(d.spotifyArtistId || "")) track.spotifyArtistId = d.spotifyArtistId;
       if (Number.isFinite(d.durationMs) && d.durationMs >= 2e4 && d.durationMs <= 36e5) track.durationMs = d.durationMs;
       const artistOrigin = ["born-in", "formed-in", "artist-origin"].includes(relation);
-      if (!artistOrigin || !targetsPlace(track)) offer(track, place, relation, { researched: !curated });
+      if (!artistOrigin || !targetsPlace(track)) offer(track, place, relation, { researched: !curated, bonus: place.parentPlace ? 18 : 0 });
       if (!["born-in", "formed-in", "artist-origin"].includes(relation) || !field2(d.artistReason, 500)) return;
       const corroborated = matchingRecording(track, library2);
       if (!track.spotifyArtistId && !corroborated) return;
@@ -34502,8 +34576,9 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
     );
     const grouped = /* @__PURE__ */ new Map();
     const reservedKeys = new Set(pins.map((p) => p.key));
+    const hasFinerTarget = new Set(options.filter((o) => o.parentPlace && !pins.some((p) => o.atMin >= p.atMin ? o.atMin - p.atMin < Math.max(3, p.duration) : p.atMin - o.atMin < Math.max(3, o.duration))).map((o) => o.key + "|" + o.parentPlace));
     for (const option of options) {
-      if (reservedKeys.has(option.key)) continue;
+      if (reservedKeys.has(option.key) || hasFinerTarget.has(option.key + "|" + option.place)) continue;
       const group = option.artistKey + "|" + option.atMin.toFixed(2);
       const previous = grouped.get(group);
       if (!previous || option.score > previous.score) grouped.set(group, option);
@@ -34908,14 +34983,18 @@ Perfume Genius|Slip Away|The verse hangs in the air before the percussion breaks
   }
 
   // social-radio/scripts/native-station.mjs
+  function contextPack(input) {
+    return JSON.stringify(readContextPack(JSON.parse(input)));
+  }
   function albums(input) {
-    return JSON.stringify(sequenceAlbumPlans(JSON.parse(input), semanticSequences()).map((plan) => plan.id));
+    const { tracks, semanticPacks } = JSON.parse(input);
+    return JSON.stringify(sequenceAlbumPlans(tracks, semanticSequences(semanticPacks)).map((plan) => plan.id));
   }
   function build(input) {
     const settings = JSON.parse(input);
     if (settings.albumRecordings && settings.profile) {
       const extra = [];
-      for (const plan of sequenceAlbumPlans(settings.profile.tracks, semanticSequences())) {
+      for (const plan of sequenceAlbumPlans(settings.profile.tracks, semanticSequences(settings.semanticPacks))) {
         const album = plan.album;
         for (const track of settings.albumRecordings[plan.id] || []) {
           if (track.discNumber > 0 && track.trackNumber > 0 && track.durationMs > 0 && belongsToSequence(track, plan)) {

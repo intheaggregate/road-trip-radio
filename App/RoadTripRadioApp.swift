@@ -295,6 +295,11 @@ private struct PlacesScreen: View {
                     Button { research = true } label:{ Label("Research a drive on my PC",systemImage:"desktopcomputer") }.disabled(station.researchBusy || station.driving || station.starting)
                 }
                 if !station.researchStatus.isEmpty { Text(station.researchStatus).font(.footnote) }
+                ForEach(station.songContextPacks.keys.sorted(),id:\.self) { name in
+                    Label(name,systemImage:"music.note.list").swipeActions {
+                        Button("Remove",role:.destructive) { station.removeContext(name) }
+                    }
+                }
                 ForEach(station.savedStories) { story in
                     StoryRow(story:story).swipeActions { Button("Remove",role:.destructive) { station.removeStory(story.id) } }
                 }

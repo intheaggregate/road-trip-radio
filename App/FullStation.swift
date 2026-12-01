@@ -11,8 +11,8 @@ enum FullStation {
         return row
     }
 
-    private static func completeWorks(_ songs:[Row], engine: URL, avoided: Set<String>, loadAlbum:(String) async throws -> [Song]) async throws -> [String:[Row]] {
-        let input=try JSONSerialization.data(withJSONObject:songs)
+    private static func completeWorks(_ songs:[Row], packs:[Row], engine: URL, avoided: Set<String>, loadAlbum:(String) async throws -> [Song]) async throws -> [String:[Row]] {
+        let input=try JSONSerialization.data(withJSONObject:["tracks":songs,"semanticPacks":packs])
         let ids=try await Task.detached(priority:.userInitiated){
             try StationScorer.sequenceAlbums(tracks:input,engineURL:engine)
         }.value
@@ -68,7 +68,7 @@ enum FullStation {
 
     static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
                       energy: Energy, taste: String, avoided: Set<String>, date: Date,
-                      loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
+                      contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
         let road=mapped.road
         guard let first=road.points.first, let last=road.points.last, let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else {
             throw RadioError("The map or the bundled station scorer is unavailable.")
@@ -114,9 +114,11 @@ enum FullStation {
         let vibe = energy == .automatic ? "auto" : energy == .mellow ? "after-dark" : energy == .upbeat ? "second-wind" : "windows-down"
         var input:Row=["from":a,"to":b,"road":geometry,"conditions":conditions,"vibe":vibe,"taste":taste,
                        "rituals":rituals,"seed":Int.random(in:1...Int(Int32.max)),"departureTime":ISO8601DateFormatter().string(from:date)]
+        let packs=try contextPacks.compactMap { try JSONSerialization.jsonObject(with:$0) as? Row }
+        input["semanticPacks"]=packs
         if !songs.isEmpty {
             input["profile"]=["tracks":songs]
-            input["albumRecordings"]=try await completeWorks(songs,engine:url,avoided:avoided,loadAlbum:loadAlbum)
+            input["albumRecordings"]=try await completeWorks(songs,packs:packs,engine:url,avoided:avoided,loadAlbum:loadAlbum)
         }
         let data=try JSONSerialization.data(withJSONObject:input)
         let result=try await Task.detached(priority:.userInitiated){try StationScorer.build(settings:data,engineURL:url)}.value

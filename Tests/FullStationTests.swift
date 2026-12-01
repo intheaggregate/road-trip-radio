@@ -37,8 +37,15 @@ final class FullStationTests: XCTestCase {
         let part:[String:Any]=["title":"Symphony No. 7: II. Allegretto","artist":"Orchestra","albumName":"Live performance",
             "albumId":id,"spotifyId":String(repeating:"T",count:22),"totalTracks":4]
         let standalone:[String:Any]=["title":"Evening","artist":"Ensemble","albumName":"My album","albumId":unrelated,"totalTracks":9]
-        let input=try JSONSerialization.data(withJSONObject:[part,standalone])
+        let input=try JSONSerialization.data(withJSONObject:["tracks":[part,standalone],"semanticPacks":[]] as [String:Any])
         XCTAssertEqual(try StationScorer.sequenceAlbums(tracks:input,engineURL:resource),[id])
+        let work:[String:Any]=["artist":"Ensemble","work":"My album","mode":"consecutive","titles":["Evening","Night"],
+            "reason":"Two linked sections from the release.","source":"https://example.org/music"]
+        let pack:[String:Any]=["format":"road-trip-radio-song-context","version":1,"name":"Test listener research","facts":[],"sequences":[work]]
+        let clean=try StationScorer.validateContext(JSONSerialization.data(withJSONObject:pack),engineURL:resource)
+        let context=try JSONSerialization.jsonObject(with:clean)
+        let selected=try JSONSerialization.data(withJSONObject:["tracks":[standalone],"semanticPacks":[context]] as [String:Any])
+        XCTAssertEqual(try StationScorer.sequenceAlbums(tracks:selected,engineURL:resource),[unrelated])
     }
     func testRegionalCuesAndStartedWorksSurviveChangingRoadPace() throws {
         func track(_ name:String,_ km:Double)->WebDriveSchedule.Track {
