@@ -12,7 +12,7 @@ The index combines place names and coordinates adapted from GeoNames cities15000
 
 In the private web studio, open **Songbook** to invite friends to suggest a recording, where or when it fits, and why. They can open the suggestion link on a phone without signing in. Review the suggestions in the studio. Approved songs become candidates for matching drives.
 
-To use the same collection in the iPhone planner, open the studio’s separate iPhone songbook link on your phone and choose **Use this songbook**. Each new full drive checks for approved entries. The phone matches them to your route and rotation locally. On a weak connection it can use its last complete download. You can disconnect under **Settings → Community songbook**.
+To use the same collection on iPhone, open the studio’s iPhone songbook link and choose **Use this songbook**. You can also paste the complete link into **Settings → Community songbook → iPhone songbook link** and tap **Review songbook link**. Each new full drive checks for approved entries. The phone matches them to your route and rotation locally. On a weak connection it can use its last complete download. You can disconnect under **Settings → Community songbook**.
 
 ## Install on your iPhone from Windows
 

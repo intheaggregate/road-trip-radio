@@ -1,22 +1,37 @@
 import XCTest
 
 final class BuilderUITests: XCTestCase {
+    private var songbookLink: URL { URL(string:"roadtripradio://songbook/969f9b59-14cb-44b5-aa6a-28e4c0daa852#" + String(repeating:"a",count:43))! }
     func testSongbookLinkOffersConnectionAndCanBeDismissed() throws {
         let app = XCUIApplication()
         app.launch()
-        let key = String(repeating:"a",count:43)
-        let link = try XCTUnwrap(URL(string:"roadtripradio://songbook/969f9b59-14cb-44b5-aa6a-28e4c0daa852#" + key))
-        app.open(link)
+        XCUIDevice.shared.system.open(songbookLink)
         let use = app.buttons["Use this songbook"]
         if !use.waitForExistence(timeout:3) {
             let springboard = XCUIApplication(bundleIdentifier:"com.apple.springboard")
-            let open = springboard.alerts.buttons["Open"]
+            let open = springboard.buttons["Open"].firstMatch
             if open.waitForExistence(timeout:3) { open.tap() }
             else if app.alerts.buttons["Open"].exists { app.alerts.buttons["Open"].tap() }
         }
-        XCTAssertTrue(use.waitForExistence(timeout:10))
+        guard use.waitForExistence(timeout:10) else {
+            XCTFail("The system did not deliver the full songbook invitation. " + app.debugDescription)
+            return
+        }
         app.buttons["Cancel"].tap()
         XCTAssertFalse(use.exists)
+    }
+    func testSongbookLinkInSettingsUsesTheSameConfirmation() {
+        let app = XCUIApplication()
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let field = app.secureTextFields["iPhone songbook link"]
+        XCTAssertTrue(field.waitForExistence(timeout:8))
+        field.tap()
+        field.typeText(songbookLink.absoluteString+"\n")
+        let use = app.buttons["Use this songbook"]
+        XCTAssertTrue(use.waitForExistence(timeout:6))
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.buttons["Disconnect songbook"].exists)
     }
 
     func testSpotifyLoginIsAvailableWithoutEnteringDeveloperDetails() {

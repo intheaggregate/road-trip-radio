@@ -6,7 +6,11 @@ import UniformTypeIdentifiers
 struct RoadTripRadioApp: App {
     @StateObject private var station = Station()
     var body: some Scene {
-        WindowGroup { RadioTabs().environmentObject(station) }
+        WindowGroup {
+            RadioTabs(book:station.songbook)
+                .environmentObject(station)
+                .onOpenURL { url in station.songbook.review(url) }
+        }
     }
 }
 private let pine = Color(red:0.10,green:0.32,blue:0.26)
@@ -19,10 +23,10 @@ private func editorial(_ size: CGFloat, _ relative: Font.TextStyle = .title) -> 
 }
 
 struct RadioTabs: View {
+    @ObservedObject var book: CommunitySongbook
     @EnvironmentObject var station: Station
     @Environment(\.scenePhase) private var phase
     @State private var tab = 0
-    @State private var songbookOffer: SongbookFeed?
     var body: some View {
         TabView(selection:$tab) {
             NavigationStack { DriveScreen(tab:$tab) }.tabItem { Label("Drive",systemImage:"steeringwheel") }.tag(0)
@@ -31,19 +35,16 @@ struct RadioTabs: View {
             NavigationStack { SettingsScreen() }.tabItem { Label("Settings",systemImage:"slider.horizontal.3") }.tag(3)
         }
         .tint(pine)
-        .onOpenURL { url in
-            if let offer = SongbookFeed(link:url) { songbookOffer = offer }
-        }
-        .sheet(item:$songbookOffer) { offer in
+        .sheet(item:$book.invitation) { offer in
             VStack(alignment:.leading,spacing:16) {
                 Text("Use this community songbook?").font(editorial(27))
                 Text("New drives will check this songbook for approved songs that fit the places and conditions ahead. Your route and listening history stay on your phone during this check.")
                 Button("Use this songbook") {
-                    songbookOffer = nil
+                    book.invitation = nil
                     tab = 3
                     Task { await station.songbook.connect(offer) }
                 }.buttonStyle(.borderedProminent)
-                Button("Cancel") { songbookOffer = nil }
+                Button("Cancel") { book.invitation = nil }
             }.padding(24).presentationDetents([.medium])
         }
         .confirmationDialog("Start Spotify playback?",isPresented:Binding(get:{ station.startConfirmation != nil },set:{ if !$0 { station.startConfirmation = nil } }),titleVisibility:.visible,presenting:station.startConfirmation) { device in
@@ -447,15 +448,30 @@ private struct RotationScreen: View {
 }
 private struct SongbookSettings: View {
     @ObservedObject var book: CommunitySongbook
+    @State private var link = ""
+    @State private var linkError = ""
+    @FocusState private var enteringLink: Bool
+    private func review() {
+        enteringLink = false
+        guard let url = URL(string:link.trimmingCharacters(in:.whitespacesAndNewlines)), book.review(url) else {
+            linkError = "Paste the complete iPhone songbook link from the host, including the part after #."
+            return
+        }
+        link = ""
+        linkError = ""
+    }
     var body: some View {
         Section("Community songbook") {
             if book.feed != nil {
                 Text("Connected")
                 Button("Refresh approved songs") { Task { _ = try? await book.planningEntries() } }.disabled(book.updating)
                 Button("Disconnect songbook") { book.disconnect() }
-            } else {
-                Text("Open an iPhone songbook link from the host to use their approved suggestions on your drives.").font(.footnote)
             }
+            SecureField("iPhone songbook link",text:$link)
+                .focused($enteringLink).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.go).onSubmit(review)
+            Button("Review songbook link",action:review).disabled(link.isEmpty || book.updating)
+            if !linkError.isEmpty { Text(linkError).font(.footnote) }
             if book.updating { ProgressView() }
             if !book.status.isEmpty { Text(book.status).font(.footnote) }
         }
@@ -485,8 +501,8 @@ private struct SettingsScreen: View {
                     Text("Use your top tracks and saved music to program your drive.").font(.footnote)
                 }
             }
-            CloudRadioSettings(cloud:station.cloud)
             SongbookSettings(book:station.songbook)
+            CloudRadioSettings(cloud:station.cloud)
             Section {
                 if station.companion.paired {
                     Label("PC paired",systemImage:"checkmark.circle"); Text(station.companion.address).font(.footnote)

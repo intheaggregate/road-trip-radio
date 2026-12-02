@@ -6,12 +6,20 @@ final class CommunitySongbook: ObservableObject {
     private static let key = "radio.songbook.feed.v1"
     private let session = URLSession(configuration:.ephemeral,delegate:NoRedirect(),delegateQueue:nil)
     @Published private(set) var feed: SongbookFeed?
+    @Published var invitation: SongbookFeed?
     @Published private(set) var status = ""
     @Published private(set) var updating = false
     private var generation = UUID()
 
     init() {
         feed = Vault.data(Self.key).flatMap { try? JSONDecoder().decode(SongbookFeed.self,from:$0) }
+    }
+
+    @discardableResult
+    func review(_ link: URL) -> Bool {
+        guard let candidate = SongbookFeed(link:link) else { return false }
+        invitation = candidate
+        return true
     }
 
     private func snapshot(_ id: UUID) throws -> URL {
