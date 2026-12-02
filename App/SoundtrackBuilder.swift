@@ -297,7 +297,8 @@ private enum BuilderSearch: String, Identifiable {
                         throw RadioError("The music catalog is unavailable.")
                     }
                     return try await Task.detached(priority:.userInitiated) {
-                        try StationScorer.chatReply(reply,request:request,engineURL:engine)
+                        let pack = try StationScorer.chatReply(reply.text,request:request,engineURL:engine)
+                        return try reply.keepSearchedEntries(in:pack)
                     }.value
                 }
                 if let pack = research.pack { packs.append(pack) }

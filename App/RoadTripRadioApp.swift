@@ -178,9 +178,9 @@ private struct DriveProgramPreview: View {
             if let schedule = current.webSchedule {
                 Section {
                     Text("\(schedule.tracks.count) songs · \(Int(schedule.distanceKm.rounded())) km · about \(Int(schedule.durationMin.rounded())) minutes")
-                    Text("Follow the imported road in its planned direction. The DJ joins at your position and lines up pins with song endings.")
+                    Text("Follow the route in its planned direction. The DJ joins at your position and lines up pins with song endings.")
                         .font(.footnote)
-                } header: { Text("Full drive from the web") }
+                } header: { Text("Full drive") }
                 Section {
                     ForEach(schedule.tracks.indices,id:\.self) { i in
                         let track = schedule.tracks[i]
@@ -189,6 +189,10 @@ private struct DriveProgramPreview: View {
                             Text(track.artist).font(.subheadline)
                             Text("\(track.chapter) · \(Int(track.atKm.rounded())) km" + (track.pinned == true ? " · Pinned" : ""))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if let source = track.sourceURL {
+                                if let reason = track.reason { Text(reason).font(.footnote) }
+                                Link("Music connection",destination:source).font(.footnote)
+                            }
                         }
                     }
                 } header: { Text("Scheduled tracklist") }

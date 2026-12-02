@@ -498,7 +498,7 @@ final class Station: ObservableObject {
                                     let t = trip.schedule.tracks[index]
                                     if let song = try await spotify.resolve(title:t.title,artist:t.artist,catalogID:t.spotifyId,strict:true) {
                                         resolved[t.cue.resolutionKey] = song
-                                        scheduledOpener = Pick(song:song,reason:t.reason ?? t.chapter,momentID:trip.key(index),personal:t.pinned == true)
+                                        scheduledOpener = Pick(song:song,reason:t.reason ?? t.chapter,source:t.sourceURL,momentID:trip.key(index),personal:t.pinned == true)
                                         break
                                     }
                                     missingScheduled.insert(t.cue.resolutionKey)

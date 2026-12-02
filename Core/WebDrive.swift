@@ -8,6 +8,15 @@ struct WebDriveSchedule: Codable {
         let atKm: Double
         let atMin: Double
         var reason: String? = nil
+        var source: String? = nil
+        var fileReference: String? = nil
+        var sourceURL: URL? {
+            guard let raw = source ?? fileReference, raw.count <= 2048, let url = URL(string:raw),
+                  url.scheme?.lowercased() == "https", let host = url.host, url.port == nil,
+                  url.user == nil, url.password == nil,
+                  host.range(of:#"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$"#,options:.regularExpression) != nil else { return nil }
+            return url
+        }
         var pinned: Bool? = nil
         var placeCue: Bool? = nil
         var spotifyId: String? = nil
@@ -143,7 +152,7 @@ struct ScheduledDrive {
             if missing.contains(songKey) { continue }
             guard let song = resolved[songKey] else { return nil }
             if song.id == current.id { used.insert(i); continue }
-            return Pick(song:song,reason:track.reason ?? track.chapter,momentID:key(i),personal:track.pinned == true)
+            return Pick(song:song,reason:track.reason ?? track.chapter,source:track.sourceURL,momentID:key(i),personal:track.pinned == true)
         }
         return nil
     }

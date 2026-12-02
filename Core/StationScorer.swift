@@ -29,7 +29,8 @@ struct TripMusicResearch {
             return TripMusicResearch(pack:data,message:"ChatGPT contributed music research for this route (\(notes.facts.count) song connections, \(notes.sequences.count) ordered works).")
         } catch {
             try Task.checkCancellation()
-            return TripMusicResearch(pack:nil,message:"ChatGPT research was unavailable for this trip. The iPhone built your full soundtrack with its music catalog.")
+            let reason = (error as? PlanError)?.errorDescription ?? "ChatGPT could not supply usable music research for this trip."
+            return TripMusicResearch(pack:nil,message:reason+" The iPhone built your full soundtrack with its music catalog.")
         }
     }
 }
