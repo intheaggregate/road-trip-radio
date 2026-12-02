@@ -33,13 +33,6 @@ for attempt in 1 2 3 4 5; do
   sleep 4
   xcrun simctl io "$device" screenshot "$out/Drive.png"
   if "$out/check-screen" "$out/Drive.png"; then
-    xcrun simctl openurl "$device" 'roadtripradio://songbook/969f9b59-14cb-44b5-aa6a-28e4c0daa852#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-    for attempt in 1 2 3 4 5; do
-      sleep 2
-      xcrun simctl io "$device" screenshot "$out/Songbook.png"
-      if "$out/check-screen" "$out/Songbook.png" songbook; then break; fi
-      if [[ "$attempt" == 5 ]]; then exit 1; fi
-    done
     xcodebuild -project RoadTripRadio.xcodeproj -scheme RoadTripRadio -configuration Debug \
       -destination "id=$device" -derivedDataPath "$out/sim" -parallel-testing-enabled NO \
       -only-testing:RoadTripRadioUITests test

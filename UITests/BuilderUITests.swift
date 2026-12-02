@@ -1,6 +1,24 @@
 import XCTest
 
 final class BuilderUITests: XCTestCase {
+    func testSongbookLinkOffersConnectionAndCanBeDismissed() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let key = String(repeating:"a",count:43)
+        let link = try XCTUnwrap(URL(string:"roadtripradio://songbook/969f9b59-14cb-44b5-aa6a-28e4c0daa852#" + key))
+        app.open(link)
+        let use = app.buttons["Use this songbook"]
+        if !use.waitForExistence(timeout:3) {
+            let springboard = XCUIApplication(bundleIdentifier:"com.apple.springboard")
+            let open = springboard.alerts.buttons["Open"]
+            if open.waitForExistence(timeout:3) { open.tap() }
+            else if app.alerts.buttons["Open"].exists { app.alerts.buttons["Open"].tap() }
+        }
+        XCTAssertTrue(use.waitForExistence(timeout:10))
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(use.exists)
+    }
+
     func testSpotifyLoginIsAvailableWithoutEnteringDeveloperDetails() {
         let app = XCUIApplication()
         app.launch()
