@@ -8,6 +8,12 @@ Between those places, the planner draws the opening, road stretches and arrival 
 
 The index combines place names and coordinates adapted from GeoNames cities15000 under CC BY 4.0 with artist and recording statements from Wikidata under CC0. The geographic match and listening-history ranking run on the iPhone. [GeoNames](https://www.geonames.org/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Wikidata data license](https://www.wikidata.org/wiki/Wikidata:Licensing)
 
+## Use a community songbook
+
+In the private web studio, open **Songbook** to invite friends to suggest a recording, where or when it fits, and why. They can open the suggestion link on a phone without signing in. Review the suggestions in the studio. Approved songs become candidates for matching drives.
+
+To use the same collection in the iPhone planner, open the studio’s separate iPhone songbook link on your phone and choose **Use this songbook**. Each new full drive checks for approved entries. The phone matches them to your route and rotation locally. On a weak connection it can use its last complete download. You can disconnect under **Settings → Community songbook**.
+
 ## Install on your iPhone from Windows
 
 1. Extract the Windows kit and locate **RoadTripRadio.ipa**. It runs on iPhone with iOS 17 or later. To get a fresh copy from GitHub, open the latest successful **Build iPhone app** run and download **Artifacts → RoadTripRadio-iPhone**. Extract that ZIP once. [Builds](https://github.com/intheaggregate/road-trip-radio/actions/workflows/iphone.yml)

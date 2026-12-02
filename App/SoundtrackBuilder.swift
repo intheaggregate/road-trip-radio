@@ -305,12 +305,14 @@ private enum BuilderSearch: String, Identifiable {
                 details = research.message
             }
             try Task.checkCancellation()
+            if station.songbook.feed != nil { activity = "Checking the community songbook…" }
+            let songbookEntries = try await station.songbook.planningEntries()
             activity = "Choosing regional music, local songs and complete works…"
             let selected = ready == nil ? station.applyRituals(to:mapped.slots) : slots
             var program = try await FullStation.build(mapped,from:start.name ?? "Start",to:finish.name ?? "Destination",
                 slots:selected,pins:station.pins,favorites:library,energy:station.energy,taste:brief,
                 avoided:Set(station.avoidedSuggestions.map(\.key)),date:date,conditions:conditions,contextPacks:packs,
-                loadAlbum:station.spotify.sequenceAlbumTracks)
+                communityEntries:songbookEntries,loadAlbum:station.spotify.sequenceAlbumTracks)
             try Task.checkCancellation()
             program.name = DriveProgram.availableName(mapped.name,among:station.drivePrograms.map(\.name))
             try station.storeProgram(program)

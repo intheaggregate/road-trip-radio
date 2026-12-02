@@ -45,6 +45,7 @@ final class Station: ObservableObject {
     let spotify = Spotify()
     let gps = TripGPS()
     let cloud = CloudRadio()
+    let songbook = CommunitySongbook()
     private let music = MusicMap.shared
     private let prefKey = "radio.preferences.v1"
     @Published private var prefs: Preferences

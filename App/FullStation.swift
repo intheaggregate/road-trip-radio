@@ -91,7 +91,7 @@ enum FullStation {
     }
     static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
                       energy: Energy, taste: String, avoided: Set<String>, date: Date,
-                      conditions:[Row],contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
+                      conditions:[Row],contextPacks:[Data],communityEntries:[Row] = [],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
         let road=mapped.road,geometry=try routeGeometry(mapped,from:from,to:to,slots:slots)
         guard let a=geometry["from"] as? Row,let b=geometry["to"] as? Row,let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
         var songs=[Row](), seen=Set<String>()
@@ -126,6 +126,10 @@ enum FullStation {
                        "rituals":rituals,"seed":Int.random(in:1...Int(Int32.max)),"departureTime":ISO8601DateFormatter().string(from:date)]
         let packs=try contextPacks.compactMap { try JSONSerialization.jsonObject(with:$0) as? Row }
         input["semanticPacks"]=packs
+        input["communityEntries"]=communityEntries.filter { entry in
+            guard let title=entry["title"] as? String, let artist=entry["artist"] as? String else { return false }
+            return !avoided.contains(CueTrack(title:title,artist:artist).key)
+        }
         if !songs.isEmpty {
             input["profile"]=["tracks":songs]
             input["albumRecordings"]=try await completeWorks(songs,packs:packs,engine:url,avoided:avoided,loadAlbum:loadAlbum)

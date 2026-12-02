@@ -10,6 +10,7 @@ struct WebDriveSchedule: Codable {
         var reason: String? = nil
         var source: String? = nil
         var fileReference: String? = nil
+        var communityId: String? = nil
         var sourceURL: URL? {
             guard let raw = source ?? fileReference, raw.count <= 2048, let url = URL(string:raw),
                   url.scheme?.lowercased() == "https", let host = url.host, url.port == nil,

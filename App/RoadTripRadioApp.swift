@@ -22,6 +22,7 @@ struct RadioTabs: View {
     @EnvironmentObject var station: Station
     @Environment(\.scenePhase) private var phase
     @State private var tab = 0
+    @State private var songbookOffer: SongbookFeed?
     var body: some View {
         TabView(selection:$tab) {
             NavigationStack { DriveScreen(tab:$tab) }.tabItem { Label("Drive",systemImage:"steeringwheel") }.tag(0)
@@ -30,6 +31,21 @@ struct RadioTabs: View {
             NavigationStack { SettingsScreen() }.tabItem { Label("Settings",systemImage:"slider.horizontal.3") }.tag(3)
         }
         .tint(pine)
+        .onOpenURL { url in
+            if let offer = SongbookFeed(link:url) { songbookOffer = offer }
+        }
+        .sheet(item:$songbookOffer) { offer in
+            VStack(alignment:.leading,spacing:16) {
+                Text("Use this community songbook?").font(editorial(27))
+                Text("New drives will check this songbook for approved songs that fit the places and conditions ahead. Your route and listening history stay on your phone during this check.")
+                Button("Use this songbook") {
+                    songbookOffer = nil
+                    tab = 3
+                    Task { await station.songbook.connect(offer) }
+                }.buttonStyle(.borderedProminent)
+                Button("Cancel") { songbookOffer = nil }
+            }.padding(24).presentationDetents([.medium])
+        }
         .confirmationDialog("Start Spotify playback?",isPresented:Binding(get:{ station.startConfirmation != nil },set:{ if !$0 { station.startConfirmation = nil } }),titleVisibility:.visible,presenting:station.startConfirmation) { device in
             Button("Start on " + device.name) { Task { await station.start(confirmedDevice:device.id) } }
             Button("Cancel",role:.cancel) {}
@@ -189,9 +205,9 @@ private struct DriveProgramPreview: View {
                             Text(track.artist).font(.subheadline)
                             Text("\(track.chapter) · \(Int(track.atKm.rounded())) km" + (track.pinned == true ? " · Pinned" : ""))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if track.communityId != nil || track.sourceURL != nil, let reason = track.reason { Text(reason).font(.footnote) }
                             if let source = track.sourceURL {
-                                if let reason = track.reason { Text(reason).font(.footnote) }
-                                Link("Music connection",destination:source).font(.footnote)
+                                Link(track.communityId != nil ? "Contributor’s source" : "Music connection",destination:source).font(.footnote)
                             }
                         }
                     }
@@ -429,6 +445,23 @@ private struct RotationScreen: View {
         .task { if station.connected && station.lists.isEmpty { await station.refreshChoices() } }
     }
 }
+private struct SongbookSettings: View {
+    @ObservedObject var book: CommunitySongbook
+    var body: some View {
+        Section("Community songbook") {
+            if book.feed != nil {
+                Text("Connected")
+                Button("Refresh approved songs") { Task { _ = try? await book.planningEntries() } }.disabled(book.updating)
+                Button("Disconnect songbook") { book.disconnect() }
+            } else {
+                Text("Open an iPhone songbook link from the host to use their approved suggestions on your drives.").font(.footnote)
+            }
+            if book.updating { ProgressView() }
+            if !book.status.isEmpty { Text(book.status).font(.footnote) }
+        }
+    }
+}
+
 private struct SettingsScreen: View {
     @EnvironmentObject var station: Station
     @State private var address = ""
@@ -453,6 +486,7 @@ private struct SettingsScreen: View {
                 }
             }
             CloudRadioSettings(cloud:station.cloud)
+            SongbookSettings(book:station.songbook)
             Section {
                 if station.companion.paired {
                     Label("PC paired",systemImage:"checkmark.circle"); Text(station.companion.address).font(.footnote)
