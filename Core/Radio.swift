@@ -284,10 +284,21 @@ struct DriveCue: Codable, Equatable {
 
 struct DriveProgram: Codable {
     let version: Int
-    let name: String
+    var name: String
     let cues: [DriveCue]
     var origin: Point? = nil
     var webSchedule: WebDriveSchedule? = nil
+
+    static func availableName(_ base: String, among names: [String]) -> String {
+        let taken = Set(names.map { $0.lowercased() })
+        var result = String(base.prefix(160)), index = 1
+        while taken.contains(result.lowercased()) {
+            index += 1
+            let suffix = " (\(index))"
+            result = String(base.prefix(160 - suffix.count)) + suffix
+        }
+        return result
+    }
 
     func validated() throws -> DriveProgram {
         func text(_ value: String, _ limit: Int) -> Bool {

@@ -2,6 +2,35 @@ import XCTest
 @testable import RadioEngine
 
 final class FullStationTests: XCTestCase {
+    func testFullDriveResearchFallsBackOnFailureAndRespectsCancellation() async throws {
+        let refused = try await TripMusicResearch.collect { throw PlanError(code:"insufficient_scope") }
+        XCTAssertNil(refused.pack)
+        XCTAssertTrue(refused.message.contains("iPhone built"))
+        let invalid = try await TripMusicResearch.collect { Data("no entries".utf8) }
+        XCTAssertNil(invalid.pack)
+        let data = Data(#"{"name":"Route music","facts":[{"artist":"Musician","title":"Departure","reason":"Setting","source":"https://example.org/record"}],"sequences":[]}"#.utf8)
+        let result = try await TripMusicResearch.collect { data }
+        XCTAssertEqual(result.pack,data)
+        XCTAssertTrue(result.message.contains("1 song"))
+        let cancelled = Task {
+            try await TripMusicResearch.collect {
+                try await Task.sleep(nanoseconds:5_000_000_000)
+                return data
+            }
+        }
+        cancelled.cancel()
+        do { _ = try await cancelled.value; XCTFail("A cancelled plan must not save a fallback drive.") }
+        catch is CancellationError {}
+    }
+    func testRepeatedPlansKeepThePreviousSoundtracksAndRespectStorageNameLength() {
+        let name = "Start → Destination"
+        XCTAssertEqual(DriveProgram.availableName(name,among:[]),name)
+        XCTAssertEqual(DriveProgram.availableName(name,among:[name.uppercased(),name+" (2)"]),name+" (3)")
+        let long = String(repeating:"a",count:160)
+        let another = DriveProgram.availableName(long,among:[long])
+        XCTAssertEqual(another.count,160)
+        XCTAssertTrue(another.hasSuffix(" (2)"))
+    }
     func testAccountChatConvertsPublicRouteTargetsIntoUsableNotes() throws {
         let engine=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/StationScore.js")
         let a:[String:Any]=["id":"a","name":"Lausanne","lat":46.5197,"lon":6.6323]

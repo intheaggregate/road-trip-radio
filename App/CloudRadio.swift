@@ -7,6 +7,7 @@ struct CloudAccount: Codable, Identifiable {
     var registration: CloudRegistration
     var tokens: CloudTokens?
     var model: String?
+    var planFullDrives: Bool?
     var id: String { registration.client }
 }
 private struct CloudState: Codable {
@@ -48,6 +49,7 @@ final class CloudRadio: ObservableObject {
     var active: CloudAccount? { accounts.first { $0.id == state.selected } }
     var provider: RadioAI { state.provider ?? .chatGPT }
     var poeModel: String? { state.poe?.model }
+    var plansFullDrives: Bool { provider == .chatGPT && active?.planFullDrives == true }
     private var authorized: Bool { provider == .poe ? state.poe != nil : active?.tokens?.permitsPicks == true }
     var enabled: Bool { state.enabled && authorized }
     var canGenerateSoundtrack: Bool {
@@ -62,6 +64,13 @@ final class CloudRadio: ObservableObject {
         guard !enable || authorized else { return }
         var next = state; next.enabled = enable
         do { try write(next); status = ""; onChange?() } catch { status = error.localizedDescription }
+    }
+    func allowFullDrives(_ enable: Bool) {
+        guard let index = accounts.firstIndex(where:{ $0.id == state.selected }),
+              !enable || accounts[index].tokens?.permitsPicks == true else { return }
+        var next = state
+        next.accounts[index].planFullDrives = enable
+        do { try write(next) } catch { status = error.localizedDescription }
     }
     func chooseProvider(_ value:RadioAI) {
         guard !busy, provider != value else { return }
@@ -139,6 +148,10 @@ final class CloudRadio: ObservableObject {
                 next.accounts[existing].registration = registration; next.accounts[existing].tokens = tokens
             } else { next.accounts.append(CloudAccount(registration:registration,tokens:tokens)) }
             next.selected = registration.client; next.enabled = false
+            if let index = next.accounts.firstIndex(where:{ $0.id == registration.client }),
+               next.accounts[index].planFullDrives == nil {
+                next.accounts[index].planFullDrives = tokens.permitsPicks
+            }
             try write(next); onChange?(); models = []
             if tokens.permitsPicks { await loadModels() }
             else { status = "Sign in again and allow ChatGPT plan usage to get song suggestions." }
@@ -163,6 +176,7 @@ final class CloudRadio: ObservableObject {
             }
         }
         var next = state; next.enabled = false; next.accounts[index].tokens = nil
+        next.accounts[index].planFullDrives = false
         do {
             try write(next); models = []; onChange?()
             status = revoked ? "Signed out." : "Signed out on this iPhone. To confirm disconnection, open ChatGPT Settings."
@@ -295,6 +309,20 @@ final class CloudRadio: ObservableObject {
             throw error
         }
     }
+    func researchFullDrive(_ prompt: String) async throws -> String {
+        guard let id = active?.id, plansFullDrives, active?.tokens?.permitsPicks == true else {
+            throw PlanError(code:"insufficient_scope")
+        }
+        if active?.model == nil { await loadModels() }
+        try Task.checkCancellation()
+        guard plansFullDrives, active?.id == id, canGenerateSoundtrack else {
+            throw RadioError("Your ChatGPT plan is currently unavailable.")
+        }
+        let reply = try await completion(instructions:"Research publicly documented music connections. Follow the requested JSON format and omit any source you cannot substantiate.",
+                                         input:prompt,live:false,decode:{ $0 })
+        guard plansFullDrives, active?.id == id else { throw CancellationError() }
+        return reply
+    }
     func suggest(_ scene: CloudDriveScene) async throws -> [CloudTrack] {
         guard canRequest else { throw CancellationError() }
         var next = state; next.lastLive = Date()
@@ -338,6 +366,8 @@ private struct ChatGPTBrowser: UIViewControllerRepresentable {
 
 struct CloudRadioSettings: View {
     @ObservedObject var cloud: CloudRadio
+    @AppStorage("radio.chatgpt.welcome.v1") private var welcomed = false
+    @State private var showingWelcome = false
     var body: some View {
         Section("Automatic song suggestions") {
             Picker("AI account",selection:Binding(get:{cloud.provider},set:{cloud.chooseProvider($0)})) {
@@ -355,6 +385,7 @@ struct CloudRadioSettings: View {
                     }.disabled(cloud.busy)
                 } else { Text(active.registration.label) }
                 if active.tokens?.permitsPicks == true {
+                    Toggle("Research each new full drive",isOn:Binding(get:{cloud.plansFullDrives},set:{cloud.allowFullDrives($0)}))
                     if !cloud.models.isEmpty {
                         Picker("Model",selection:Binding(get:{active.model ?? ""},set:{cloud.pickModel($0)})) {
                             ForEach(cloud.models) { model in Text(model.label).tag(model.id) }
@@ -374,12 +405,27 @@ struct CloudRadioSettings: View {
             if cloud.busy { ProgressView() }
             if !cloud.status.isEmpty { Text(cloud.status).font(.footnote) }
         } header: { Text("Cloud song picks") } footer: {
-            Text("Generating a soundtrack uses your eligible ChatGPT plan. During drives, the optional switch sends the town, weather, daylight, energy, and regional music style to OpenAI at most once every 20 minutes.")
+            Text("Connecting authorizes research for the full drives you build using an eligible ChatGPT plan. The iPhone sends public towns and regions, weather, daylight and road types. You can turn planning off here. Turn on live picks separately to use your plan during playback, at most once every 20 minutes.")
         }
         .task { if cloud.models.isEmpty { await cloud.loadModels() } }
+        .onChange(of:cloud.page?.id) { old, new in
+            if old != nil && new == nil { welcomeIfConnected() }
+        }
+        .onChange(of:cloud.busy) { _, busy in if !busy { welcomeIfConnected() } }
+        .alert("You’re using your ChatGPT plan",isPresented:$showingWelcome) {
+            Button("Got it") {}
+        } message: {
+            Text("Eligible music research uses your ChatGPT plan. Manage usage in ChatGPT settings or adjust when Road Trip Radio uses it here.")
+        }
         .sheet(item:Binding(get:{cloud.page},set:{ if $0 == nil { cloud.dismissPage() } })) { page in
             ChatGPTBrowser(url:page.url,close:{cloud.dismissPage()}).ignoresSafeArea()
         }
+    }
+    private func welcomeIfConnected() {
+        guard !welcomed, !cloud.busy, cloud.page == nil, cloud.provider == .chatGPT,
+              cloud.active?.tokens?.permitsPicks == true else { return }
+        welcomed = true
+        showingWelcome = true
     }
 }
 

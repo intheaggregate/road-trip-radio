@@ -56,6 +56,7 @@ final class Station: ObservableObject {
     @Published var status = "Ready for a drive"
     @Published var libraryStatus = ""
     @Published var researchStatus = ""
+    @Published var planDetails = ""
     @Published var playerName = ""
     @Published var routeBusy = false
     @Published var route: RoutePlan?
@@ -181,6 +182,7 @@ final class Station: ObservableObject {
     func selectProgram(_ name: String?) {
         guard !driving, !starting else { return }
         prefs.selectedProgramName = name
+        planDetails = ""
         save()
     }
     func avoidSuggestion(_ track: CueTrack) {

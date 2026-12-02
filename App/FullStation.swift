@@ -83,16 +83,15 @@ enum FullStation {
         }
         return geometry
     }
-    static func chatRequest(_ mapped:BuilderRoute,from:String,to:String) async throws -> ChatTripRequest {
+    static func chatRequest(_ mapped:BuilderRoute,from:String,to:String,date:Date,conditions:[Row]) async throws -> ChatTripRequest {
         guard let engine=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
-        let date=Date(),conditions=await forecast(mapped.road,departure:date)
         let geometry=try routeGeometry(mapped,from:from,to:to,slots:mapped.slots)
         let data=try JSONSerialization.data(withJSONObject:["road":geometry,"conditions":conditions,"departureMs":date.timeIntervalSince1970*1000])
         return try await Task.detached(priority:.userInitiated){try StationScorer.chatRequest(data,engineURL:engine)}.value
     }
     static func build(_ mapped: BuilderRoute, from: String, to: String, slots: [SoundtrackSlot], pins: [Pin], favorites: [Favorite],
                       energy: Energy, taste: String, avoided: Set<String>, date: Date,
-                      contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
+                      conditions:[Row],contextPacks:[Data],loadAlbum:(String) async throws -> [Song]) async throws -> DriveProgram {
         let road=mapped.road,geometry=try routeGeometry(mapped,from:from,to:to,slots:slots)
         guard let a=geometry["from"] as? Row,let b=geometry["to"] as? Row,let url=Bundle.main.url(forResource:"StationScore",withExtension:"js") else { throw RadioError("The music catalog is unavailable.") }
         var songs=[Row](), seen=Set<String>()
@@ -121,7 +120,6 @@ enum FullStation {
             rituals.append(["id":pin.id.uuidString,"label":pin.place,"title":pin.song.title,"artist":pin.song.artist,"spotifyId":pin.song.id,
                             "trigger":"nearby","lat":pin.point.latitude,"lon":pin.point.longitude,"radiusKm":1.5,"reason":pin.note])
         }
-        let conditions=await forecast(road,departure:date)
         try Task.checkCancellation()
         let vibe = energy == .automatic ? "auto" : energy == .mellow ? "after-dark" : energy == .upbeat ? "second-wind" : "windows-down"
         var input:Row=["from":a,"to":b,"road":geometry,"conditions":conditions,"vibe":vibe,"taste":taste,

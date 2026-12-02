@@ -59,7 +59,8 @@ private struct DriveScreen: View {
                     if station.driving, let song = station.current {
                         SongRow(song:song,onDark:true)
                     } else {
-                        Text(station.route?.name ?? (station.driving ? "On the air" : "Drive now")).font(editorial(36)).foregroundStyle(.white)
+                        Text(station.selectedDriveProgram?.name ?? station.route?.name ?? (station.driving ? "On the air" : "Drive now")).font(editorial(36)).foregroundStyle(.white)
+                        if !station.planDetails.isEmpty { Text(station.planDetails).font(.footnote).foregroundStyle(.white) }
                         if !station.place.isEmpty { Label(station.place,systemImage:"location").foregroundStyle(.white.opacity(0.85)) }
                     }
                     if let next = station.next {
@@ -86,6 +87,11 @@ private struct DriveScreen: View {
                     HStack { Text("Route").font(editorial(26)); Spacer()
                         if station.route != nil { Button("Clear") { station.clearRoute() }.font(.subheadline) }
                     }
+                    NavigationLink {
+                        SoundtrackBuilder(cloud:station.cloud)
+                    } label: {
+                        Label("Plan a drive",systemImage:"map")
+                    }.disabled(station.driving || station.starting)
                     if let route = station.route {
                         Map {
                             MapPolyline(route.line).stroke(pine,lineWidth:5)
@@ -102,16 +108,11 @@ private struct DriveScreen: View {
                     }
                     Button {
                         station.gps.request(); selectingDestination = true
-                    } label: { Label(station.routeBusy ? "Finding route…" : (station.route == nil ? "Plan a drive" : "Change destination"),systemImage:"map") }
+                    } label: { Label(station.routeBusy ? "Finding route…" : (station.route == nil ? "Navigate from my current location" : "Change destination"),systemImage:"location") }
                     .disabled(station.routeBusy)
                 }
                 VStack(alignment:.leading,spacing:8) {
                     Text("Soundtrack").font(editorial(26))
-                    NavigationLink {
-                        SoundtrackBuilder(cloud:station.cloud)
-                    } label: {
-                        Label("Create a soundtrack",systemImage:"music.note.list")
-                    }.disabled(station.driving || station.starting).accessibilityIdentifier("Create a soundtrack")
                     Link(destination:URL(string:"https://road-trip-radio-mixtapes.statelyrobin5.chatgpt.site/")!) {
                         Label("Open the trip studio for group listening",systemImage:"person.2")
                     }

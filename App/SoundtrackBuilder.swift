@@ -53,6 +53,7 @@ private enum BuilderSearch: String, Identifiable {
             if let route {
                 mappedRoute(route).disabled(working)
             } else { routeFields.disabled(working) }
+            if route == nil { buildActions.disabled(working) }
             preferences.disabled(working)
             if let route {
                 chapterActions(route).disabled(working)
@@ -66,13 +67,13 @@ private enum BuilderSearch: String, Identifiable {
                     Button("Save and use \(cues.count) \(cues.count == 1 ? "chapter" : "chapters")") { save() }
                         .disabled(cues.isEmpty || name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.disabled(working)
-            } else { buildActions.disabled(working) }
+            }
             if working {
                 HStack { ProgressView(); Text(activity); Spacer(); Button("Cancel") { cancel() } }
             }
             if !message.isEmpty { Section { Text(message).font(.footnote) } }
         }
-        .navigationTitle("Create a soundtrack").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Plan a drive").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if route != nil {
                 ToolbarItem(placement:.primaryAction) {
@@ -167,20 +168,25 @@ private enum BuilderSearch: String, Identifiable {
     }
     private var buildActions: some View {
         Section {
-            Button(station.connected ? "Build my full drive" : "Build a discovery drive") { fullStation(nil) }
-                .disabled(start == nil || finish == nil)
-            Button("Research with my AI chat") { prepareChat(nil) }
-                .disabled(start == nil || finish == nil)
-            if cloud.canGenerateSoundtrack {
-                Button("Generate soundtrack with "+cloud.provider.rawValue) { mapRoute(generate:true) }
-                    .disabled(start == nil || finish == nil)
-                Button("Map route and set exact songs first") { mapRoute(generate:false) }
-                    .disabled(start == nil || finish == nil)
+            if station.connected {
+                Button("Build and start drive") { fullStation(nil,startPlayback:true) }.disabled(start == nil || finish == nil)
+                Button("Build for later") { fullStation(nil) }.disabled(start == nil || finish == nil)
             } else {
-                Button("Map this drive") { mapRoute(generate:false) }.disabled(start == nil || finish == nil)
-                cloudConnection
+                Button("Build a discovery drive") { fullStation(nil) }.disabled(start == nil || finish == nil)
             }
-        } footer: { consent }
+            if !cloud.plansFullDrives { cloudConnection }
+            DisclosureGroup("More planning options") {
+                Button("Map this drive") { mapRoute(generate:false) }.disabled(start == nil || finish == nil)
+                if cloud.canGenerateSoundtrack {
+                    Button("Generate editable chapters with "+cloud.provider.rawValue) { mapRoute(generate:true) }
+                        .disabled(start == nil || finish == nil)
+                }
+                Button("Research with my AI chat") { prepareChat(nil) }.disabled(start == nil || finish == nil)
+            }
+        } footer: {
+            Text(cloud.plansFullDrives ? "Your ChatGPT plan researches the public places and road conditions. The iPhone matches the music to your rotation."
+                 : "The iPhone matches the route and conditions to music. A connected Spotify account personalizes the full drive.")
+        }
     }
     private var consent: some View {
         Text("Generating sends route chapter names, your music notes and previous song feedback to "+cloud.provider.rawValue+". The phone keeps the route geometry and fixed song requests.")
@@ -257,7 +263,8 @@ private enum BuilderSearch: String, Identifiable {
         run("Preparing public places and road conditions…") {
             let map:BuilderRoute
             if let ready { map=ready } else { map=try await BuilderRoute.make(from:start,via:via,to:finish) }
-            let request=try await FullStation.chatRequest(map,from:start.placemark.locality ?? "Departure",to:finish.placemark.locality ?? "Arrival")
+            let date = Date(), conditions = await FullStation.forecast(map.road,departure:date)
+            let request=try await FullStation.chatRequest(map,from:start.placemark.locality ?? "Departure",to:finish.placemark.locality ?? "Arrival",date:date,conditions:conditions)
             try Task.checkCancellation()
             if ready == nil {
                 route=map;slots=station.applyRituals(to:map.slots);name=map.name;sortSlots()
@@ -265,7 +272,7 @@ private enum BuilderSearch: String, Identifiable {
             station.keepChat(request);chat=request
         }
     }
-    private func fullStation(_ ready: BuilderRoute?) {
+    private func fullStation(_ ready: BuilderRoute?, startPlayback: Bool = false) {
         guard let start, let finish else { return }
         run("Mapping the full drive…") {
             let mapped: BuilderRoute
@@ -274,15 +281,42 @@ private enum BuilderSearch: String, Identifiable {
             activity = "Reading your Spotify rotation…"
             let library = await station.planningFavorites()
             try Task.checkCancellation()
-            if station.connected && library.isEmpty { throw RadioError(station.libraryStatus.isEmpty ? "Choose music in your Spotify settings, then build the drive again." : station.libraryStatus) }
+            let emptyRotation = station.connected && library.isEmpty
+            activity = "Checking the weather along your route…"
+            let date = Date(), conditions = await FullStation.forecast(mapped.road,departure:date)
+            try Task.checkCancellation()
+            var packs = station.songContextPacks.keys.sorted().compactMap { station.songContextPacks[$0] }
+            var details = "The iPhone built your soundtrack with its music catalog."
+            if cloud.plansFullDrives {
+                activity = "Researching music along your route with ChatGPT…"
+                let research = try await TripMusicResearch.collect {
+                    let request = try await FullStation.chatRequest(mapped,from:start.placemark.locality ?? "Departure",
+                        to:finish.placemark.locality ?? "Arrival",date:date,conditions:conditions)
+                    let reply = try await cloud.researchFullDrive(request.prompt)
+                    guard let engine = Bundle.main.url(forResource:"StationScore",withExtension:"js") else {
+                        throw RadioError("The music catalog is unavailable.")
+                    }
+                    return try await Task.detached(priority:.userInitiated) {
+                        try StationScorer.chatReply(reply,request:request,engineURL:engine)
+                    }.value
+                }
+                if let pack = research.pack { packs.append(pack) }
+                details = research.message
+            }
+            try Task.checkCancellation()
             activity = "Choosing regional music, local songs and complete works…"
             let selected = ready == nil ? station.applyRituals(to:mapped.slots) : slots
-            let program = try await FullStation.build(mapped,from:start.name ?? "Start",to:finish.name ?? "Destination",
+            var program = try await FullStation.build(mapped,from:start.name ?? "Start",to:finish.name ?? "Destination",
                 slots:selected,pins:station.pins,favorites:library,energy:station.energy,taste:brief,
-                avoided:Set(station.avoidedSuggestions.map(\.key)),date:Date(),contextPacks:station.songContextPacks.keys.sorted().compactMap { station.songContextPacks[$0] },
+                avoided:Set(station.avoidedSuggestions.map(\.key)),date:date,conditions:conditions,contextPacks:packs,
                 loadAlbum:station.spotify.sequenceAlbumTracks)
             try Task.checkCancellation()
-            try station.storeProgram(program); dismiss()
+            program.name = DriveProgram.availableName(mapped.name,among:station.drivePrograms.map(\.name))
+            try station.storeProgram(program)
+            station.clearRoute()
+            station.planDetails = emptyRotation ? details+" No tracks were available from your Spotify rotation, so this drive uses discovery picks." : details
+            dismiss()
+            if startPlayback { Task { await station.start() } }
         }
     }
 
@@ -292,11 +326,7 @@ private enum BuilderSearch: String, Identifiable {
             let mapped = try await BuilderRoute.make(from:start,via:via,to:finish)
             try Task.checkCancellation()
             route = mapped; slots = station.applyRituals(to:mapped.slots); sortSlots()
-            var i = 1, proposed = mapped.name
-            while station.drivePrograms.contains(where:{ $0.name == proposed }) {
-                i += 1; proposed = mapped.name + " (\(i))"
-            }
-            name = proposed
+            name = DriveProgram.availableName(mapped.name,among:station.drivePrograms.map(\.name))
             activity = "Matching music to places on this route…"
             try await addConnections(mapped,online:false)
             let library = await station.planningFavorites()

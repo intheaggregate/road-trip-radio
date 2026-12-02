@@ -17,6 +17,23 @@ struct ChatTripNotes: Decodable {
     let name:String, facts:[Fact], sequences:[Work]
 }
 
+struct TripMusicResearch {
+    let pack: Data?
+    let message: String
+
+    static func collect(_ request: () async throws -> Data) async throws -> TripMusicResearch {
+        do {
+            let data = try await request()
+            try Task.checkCancellation()
+            let notes = try JSONDecoder().decode(ChatTripNotes.self,from:data)
+            return TripMusicResearch(pack:data,message:"ChatGPT contributed music research for this route (\(notes.facts.count) song connections, \(notes.sequences.count) ordered works).")
+        } catch {
+            try Task.checkCancellation()
+            return TripMusicResearch(pack:nil,message:"ChatGPT research was unavailable for this trip. The iPhone built your full soundtrack with its music catalog.")
+        }
+    }
+}
+
 /// The same generic, offline song scorer runs on the iPhone and in the web studio.
 enum StationScorer {
     static func build(settings: Data, engineURL: URL) throws -> DriveProgram {
